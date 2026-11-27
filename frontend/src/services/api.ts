@@ -1,0 +1,257 @@
+import type {
+  InventoryItem,
+  StockAdjustmentPayload,
+  UserPayload,
+  UserDetail,
+  RoleDTO,
+  CreateRoleFormData,
+  UpdateRoleFormData,
+  AppPermission,
+  CreateUserFormData,
+  UpdateUserFormData,
+  ProductDetail,
+  ProductFormData,
+  ProductionOrderDetail,
+  ProductionOrderFormData,
+  OrderCalculationResult
+} from '../types/index.js';
+import type { LoginFormData, ItemFormData } from '../validators/schemas.js';
+
+const API_BASE = 'http://localhost:4000/api';
+
+class ApiError extends Error {
+  public status: number;
+  public details?: any;
+
+  constructor(message: string, status: number, details?: any) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const token = localStorage.getItem('inventory_token');
+  const headers: HeadersInit = {
+    'Content-Type': 'application/json',
+    ...(options.headers || {})
+  };
+
+  if (token) {
+    (headers as Record<string, string>)['Authorization'] = `Bearer ${token}`;
+  }
+
+  const response = await fetch(`${API_BASE}${endpoint}`, {
+    ...options,
+    headers
+  });
+
+  const data = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    if (response.status === 401 && !endpoint.includes('/login')) {
+      localStorage.removeItem('inventory_token');
+      localStorage.removeItem('inventory_user');
+      window.dispatchEvent(new Event('auth:unauthorized'));
+    }
+
+    const message = data?.error || data?.message || `Error ${response.status}: ${response.statusText}`;
+    throw new ApiError(message, response.status, data?.details);
+  }
+
+  return data;
+}
+
+export const api = {
+  auth: {
+    async login(data: LoginFormData): Promise<{ user: UserPayload; token: string }> {
+      const res = await request<{ success: boolean; data: { user: UserPayload; token: string } }>(
+        '/auth/login',
+        {
+          method: 'POST',
+          body: JSON.stringify(data)
+        }
+      );
+      return res.data;
+    },
+
+    async me(): Promise<UserPayload> {
+      const res = await request<{ success: boolean; data: UserPayload }>('/auth/me');
+      return res.data;
+    }
+  },
+
+  items: {
+    async getAll(filters?: { search?: string; category?: string; status?: string }): Promise<InventoryItem[]> {
+      const params = new URLSearchParams();
+      if (filters?.search) params.append('search', filters.search);
+      if (filters?.category) params.append('category', filters.category);
+      if (filters?.status) params.append('status', filters.status);
+
+      const query = params.toString() ? `?${params.toString()}` : '';
+      const res = await request<{ success: boolean; data: InventoryItem[] }>(`/items${query}`);
+      return res.data;
+    },
+
+    async getById(id: string): Promise<InventoryItem> {
+      const res = await request<{ success: boolean; data: InventoryItem }>(`/items/${id}`);
+      return res.data;
+    },
+
+    async create(item: ItemFormData): Promise<InventoryItem> {
+      const res = await request<{ success: boolean; data: InventoryItem }>('/items', {
+        method: 'POST',
+        body: JSON.stringify(item)
+      });
+      return res.data;
+    },
+
+    async update(id: string, item: Partial<ItemFormData>): Promise<InventoryItem> {
+      const res = await request<{ success: boolean; data: InventoryItem }>(`/items/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(item)
+      });
+      return res.data;
+    },
+
+    async adjustStock(id: string, payload: StockAdjustmentPayload): Promise<InventoryItem> {
+      const res = await request<{ success: boolean; data: InventoryItem }>(`/items/${id}/adjust`, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      return res.data;
+    },
+
+    async delete(id: string): Promise<void> {
+      await request<{ success: boolean }>(`/items/${id}`, {
+        method: 'DELETE'
+      });
+    }
+  },
+
+  products: {
+    async getAll(): Promise<ProductDetail[]> {
+      const res = await request<{ success: boolean; data: ProductDetail[] }>('/products');
+      return res.data;
+    },
+
+    async getById(id: string): Promise<ProductDetail> {
+      const res = await request<{ success: boolean; data: ProductDetail }>(`/products/${id}`);
+      return res.data;
+    },
+
+    async create(data: ProductFormData): Promise<ProductDetail> {
+      const res = await request<{ success: boolean; data: ProductDetail }>('/products', {
+        method: 'POST',
+        body: JSON.stringify(data)
+      });
+      return res.data;
+    },
+
+    async update(id: string, data: Partial<ProductFormData>): Promise<ProductDetail> {
+      const res = await request<{ success: boolean; data: ProductDetail }>(`/products/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(data)
+      });
+      return res.data;
+    },
+
+    async delete(id: string): Promise<void> {
+      await request<{ success: boolean }>(`/products/${id}`, {
+        method: 'DELETE'
+      });
+    }
+  },
+
+  orders: {
+    async getAll(): Promise<ProductionOrderDetail[]> {
+      const res = await request<{ success: boolean; data: ProductionOrderDetail[] }>('/orders');
+      return res.data;
+    },
+
+    async calculate(items: Array<{ productId: string; recipesCount: number }>): Promise<OrderCalculationResult> {
+      const res = await request<{ success: boolean; data: OrderCalculationResult }>('/orders/calculate', {
+        method: 'POST',
+        body: JSON.stringify({ items })
+      });
+      return res.data;
+    },
+
+    async create(data: ProductionOrderFormData): Promise<ProductionOrderDetail> {
+      const res = await request<{ success: boolean; data: ProductionOrderDetail }>('/orders', {
+        method: 'POST',
+        body: JSON.stringify(data)
+      });
+      return res.data;
+    },
+
+    async undo(id: string): Promise<void> {
+      await request<{ success: boolean }>(`/orders/${id}/undo`, {
+        method: 'DELETE'
+      });
+    }
+  },
+
+  users: {
+    async getAll(): Promise<UserDetail[]> {
+      const res = await request<{ success: boolean; data: UserDetail[] }>('/auth/users');
+      return res.data;
+    },
+
+    async getPermissions(): Promise<AppPermission[]> {
+      const res = await request<{ success: boolean; data: AppPermission[] }>('/auth/permissions');
+      return res.data;
+    },
+
+    async create(data: CreateUserFormData): Promise<UserDetail> {
+      const res = await request<{ success: boolean; data: UserDetail }>('/auth/users', {
+        method: 'POST',
+        body: JSON.stringify(data)
+      });
+      return res.data;
+    },
+
+    async update(id: string, data: UpdateUserFormData): Promise<UserDetail> {
+      const res = await request<{ success: boolean; data: UserDetail }>(`/auth/users/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(data)
+      });
+      return res.data;
+    },
+
+    async delete(id: string): Promise<void> {
+      await request<{ success: boolean }>(`/auth/users/${id}`, {
+        method: 'DELETE'
+      });
+    }
+  },
+
+  roles: {
+    async getAll(): Promise<RoleDTO[]> {
+      const res = await request<{ success: boolean; data: RoleDTO[] }>('/auth/roles');
+      return res.data;
+    },
+
+    async create(data: CreateRoleFormData): Promise<RoleDTO> {
+      const res = await request<{ success: boolean; data: RoleDTO }>('/auth/roles', {
+        method: 'POST',
+        body: JSON.stringify(data)
+      });
+      return res.data;
+    },
+
+    async update(id: string, data: UpdateRoleFormData): Promise<RoleDTO> {
+      const res = await request<{ success: boolean; data: RoleDTO }>(`/auth/roles/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(data)
+      });
+      return res.data;
+    },
+
+    async delete(id: string): Promise<void> {
+      await request<{ success: boolean }>(`/auth/roles/${id}`, {
+        method: 'DELETE'
+      });
+    }
+  }
+};

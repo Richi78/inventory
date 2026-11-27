@@ -1,0 +1,126 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  permissions String[] @default([])
+  isSystem    Boolean  @default(false) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  users       User[]
+
+  @@map("roles")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         String   @default("user") // "admin" | "user"
+  roleId       String?  @map("role_id")
+  roleRef      Role?    @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  permissions  String[] @default([])
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+model Item {
+  id           String                       @id @default(uuid())
+  name         String
+  category     String
+  quantity     Float                        @default(0)
+  unit         String
+  minThreshold Float                        @default(0) @map("min_threshold")
+  maxThreshold Float                        @default(0) @map("max_threshold")
+  createdAt    DateTime                     @default(now()) @map("created_at")
+  updatedAt    DateTime                     @updatedAt @map("updated_at")
+  movements    StockMovement[]
+  ingredients  ProductIngredient[]
+  consumptions ProductionOrderConsumption[]
+
+  @@map("items")
+}
+
+model StockMovement {
+  id               String   @id @default(uuid())
+  itemId           String   @map("item_id")
+  item             Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  type             String   // "in" | "out" | "set"
+  amount           Float
+  previousQuantity Float    @map("previous_quantity")
+  newQuantity      Float    @map("new_quantity")
+  reason           String?
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@map("stock_movements")
+}
+
+model Product {
+  id            String                @id @default(uuid())
+  name          String
+  yieldQuantity Float                 @default(1) @map("yield_quantity")
+  yieldUnit     String                @default("unidades") @map("yield_unit")
+  createdAt     DateTime              @default(now()) @map("created_at")
+  updatedAt     DateTime              @updatedAt @map("updated_at")
+  ingredients   ProductIngredient[]
+  orderItems    ProductionOrderItem[]
+
+  @@map("products")
+}
+
+model ProductIngredient {
+  id        String   @id @default(uuid())
+  productId String   @map("product_id")
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  itemId    String   @map("item_id")
+  item      Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  quantity  Float    // Cantidad del insumo por 1 receta
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("product_ingredients")
+}
+
+model ProductionOrder {
+  id           String                       @id @default(uuid())
+  date         String                       // YYYY-MM-DD
+  notes        String?
+  createdAt    DateTime                     @default(now()) @map("created_at")
+  items        ProductionOrderItem[]
+  consumptions ProductionOrderConsumption[]
+
+  @@map("production_orders")
+}
+
+model ProductionOrderItem {
+  id           String          @id @default(uuid())
+  orderId      String          @map("order_id")
+  order        ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId    String          @map("product_id")
+  product      Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  recipesCount Float           @default(1) @map("recipes_count")
+
+  @@map("production_order_items")
+}
+
+model ProductionOrderConsumption {
+  id        String          @id @default(uuid())
+  orderId   String          @map("order_id")
+  order     ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  itemId    String          @map("item_id")
+  item      Item            @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  quantity  Float           // Cantidad descontada del stock
+  createdAt DateTime        @default(now()) @map("created_at")
+
+  @@map("production_order_consumptions")
+}

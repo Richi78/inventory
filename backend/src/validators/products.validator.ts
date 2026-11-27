@@ -1,0 +1,41 @@
+import { z } from 'zod';
+
+export const productIngredientSchema = z.object({
+  itemId: z.string().trim().min(1, 'El ID del insumo es obligatorio'),
+  quantity: z.number().positive('La cantidad del ingrediente debe ser mayor a 0')
+});
+
+export const createProductSchema = z.object({
+  name: z.string().trim().min(2, 'El nombre del producto debe tener al menos 2 caracteres'),
+  yieldQuantity: z.number().positive('El rendimiento por receta debe ser mayor a 0'),
+  yieldUnit: z.string().trim().min(1, 'La unidad de rendimiento es obligatoria (ej. bandejas, unidades)'),
+  ingredients: z.array(productIngredientSchema).min(1, 'El producto debe incluir al menos un ingrediente o material')
+});
+
+export const updateProductSchema = z.object({
+  name: z.string().trim().min(2, 'El nombre del producto debe tener al menos 2 caracteres').optional(),
+  yieldQuantity: z.number().positive('El rendimiento por receta debe ser mayor a 0').optional(),
+  yieldUnit: z.string().trim().min(1, 'La unidad de rendimiento no puede estar vacía').optional(),
+  ingredients: z.array(productIngredientSchema).min(1, 'Debe incluir al menos un ingrediente').optional()
+});
+
+export const orderItemLineSchema = z.object({
+  productId: z.string().trim().min(1, 'El ID del producto es obligatorio'),
+  recipesCount: z.number().positive('La cantidad de recetas debe ser mayor a 0')
+});
+
+export const calculateOrderSchema = z.object({
+  items: z.array(orderItemLineSchema).min(1, 'Debe incluir al menos un producto a producir')
+});
+
+export const createProductionOrderSchema = z.object({
+  date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener formato YYYY-MM-DD'),
+  notes: z.string().trim().optional(),
+  force: z.boolean().optional().default(false),
+  items: z.array(orderItemLineSchema).min(1, 'Debe incluir al menos un producto en la orden')
+});
+
+export type CreateProductInput = z.infer<typeof createProductSchema>;
+export type UpdateProductInput = z.infer<typeof updateProductSchema>;
+export type CalculateOrderInput = z.infer<typeof calculateOrderSchema>;
+export type CreateProductionOrderInput = z.infer<typeof createProductionOrderSchema>;

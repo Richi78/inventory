@@ -1,0 +1,170 @@
+import React, { useState } from 'react';
+import type { InventoryItem, InventoryCategory } from '../types/index.js';
+import { itemFormSchema, type ItemFormData } from '../validators/schemas.js';
+import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
+import { NumericInput } from './NumericInput.js';
+
+interface ItemModalProps {
+  item?: InventoryItem | null;
+  onClose: () => void;
+  onSave: (data: ItemFormData) => Promise<void>;
+}
+
+const CATEGORIES: InventoryCategory[] = ['Ingrediente', 'Material', 'Limpieza', 'Otros'];
+
+export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) => {
+  const isEditing = Boolean(item);
+  const { backdropProps } = useModalBackdrop(onClose);
+
+  const [formData, setFormData] = useState<ItemFormData>({
+    name: item?.name || '',
+    category: item?.category || 'Ingrediente',
+    quantity: item?.quantity || 0,
+    unit: item?.unit || 'g',
+    minThreshold: item?.minThreshold || 0,
+    maxThreshold: item?.maxThreshold || 0
+  });
+
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [generalError, setGeneralError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleChange = (field: keyof ItemFormData, value: string | number) => {
+    setFormData(prev => ({
+      ...prev,
+      [field]: value
+    }));
+    if (errors[field]) {
+      setErrors(prev => {
+        const updated = { ...prev };
+        delete updated[field];
+        return updated;
+      });
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrors({});
+    setGeneralError(null);
+
+    // Validación con Zod
+    const validation = itemFormSchema.safeParse(formData);
+
+    if (!validation.success) {
+      const fieldErrors: Record<string, string> = {};
+      validation.error.issues.forEach(issue => {
+        const field = issue.path[0] as string;
+        if (field && !fieldErrors[field]) {
+          fieldErrors[field] = issue.message;
+        }
+      });
+      setErrors(fieldErrors);
+      return;
+    }
+
+    try {
+      setSaving(true);
+      await onSave(validation.data);
+      onClose();
+    } catch (err: any) {
+      setGeneralError(err.message || 'Error al guardar el insumo');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" {...backdropProps}>
+      <div className="box">
+        <h3>{isEditing ? `Editar: ${item?.name}` : 'Nuevo insumo para inventario'}</h3>
+
+        {generalError && <div className="general-error">{generalError}</div>}
+
+        <form onSubmit={handleSubmit}>
+          <label>
+            Nombre del insumo
+            <input
+              type="text"
+              value={formData.name}
+              onChange={e => handleChange('name', e.target.value)}
+              placeholder="Ej. Harina de arroz"
+              style={{ borderColor: errors.name ? 'var(--rf)' : undefined }}
+            />
+            {errors.name && <span className="field-error">{errors.name}</span>}
+          </label>
+
+          <label>
+            Categoría
+            <select
+              value={formData.category}
+              onChange={e => handleChange('category', e.target.value as InventoryCategory)}
+            >
+              {CATEGORIES.map(c => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            Unidad de medida (ej. g, mL, u., m, paquete)
+            <input
+              type="text"
+              value={formData.unit}
+              onChange={e => handleChange('unit', e.target.value)}
+              placeholder="g, mL, u."
+              style={{ borderColor: errors.unit ? 'var(--rf)' : undefined }}
+            />
+            {errors.unit && <span className="field-error">{errors.unit}</span>}
+          </label>
+
+          <label>
+            {isEditing ? 'Cantidad actual' : 'Cantidad inicial'}
+            <NumericInput
+              value={formData.quantity}
+              onChange={val => handleChange('quantity', val)}
+              placeholder="0"
+              style={{ borderColor: errors.quantity ? 'var(--rf)' : undefined }}
+            />
+            {errors.quantity && <span className="field-error">{errors.quantity}</span>}
+          </label>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <label>
+              Urgente si ≤
+              <NumericInput
+                value={formData.minThreshold}
+                onChange={val => handleChange('minThreshold', val)}
+                placeholder="0"
+                style={{ borderColor: errors.minThreshold ? 'var(--rf)' : undefined }}
+              />
+              {errors.minThreshold && <span className="field-error">{errors.minThreshold}</span>}
+            </label>
+
+            <label>
+              Abastecido si ≥
+              <NumericInput
+                value={formData.maxThreshold}
+                onChange={val => handleChange('maxThreshold', val)}
+                placeholder="0"
+                style={{ borderColor: errors.maxThreshold ? 'var(--rf)' : undefined }}
+              />
+              {errors.maxThreshold && <span className="field-error">{errors.maxThreshold}</span>}
+            </label>
+          </div>
+
+          <div className="row">
+            <button type="button" className="sec" onClick={onClose} disabled={saving}>
+              Cancelar
+            </button>
+            <button type="submit" className="pri" disabled={saving}>
+              {saving ? 'Guardando...' : 'Guardar insumo'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
