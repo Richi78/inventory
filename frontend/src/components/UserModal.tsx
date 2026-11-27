@@ -4,6 +4,7 @@ import { APP_PERMISSIONS, ALL_ADMIN_PERMISSIONS } from '../types/index.js';
 import { createUserSchema, updateUserSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { ConfirmModal } from './ConfirmModal.js';
+import { PastryLoading } from './PastryLoading.js';
 import { api } from '../services/api.js';
 import {
   IconAlert,
@@ -208,7 +209,7 @@ export const UserModal: React.FC<UserModalProps> = ({ user, roles, onClose, onSa
         )}
 
         <form onSubmit={handleSubmit}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.625rem' }}>
+          <div className="modal-grid-2">
             <label>
               Nombre completo
               <input
@@ -238,7 +239,7 @@ export const UserModal: React.FC<UserModalProps> = ({ user, roles, onClose, onSa
             </label>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: isEditing ? '1fr 1fr' : '1fr', gap: '0.625rem', marginTop: '0.25rem' }}>
+          <div className={isEditing ? 'modal-grid-2' : undefined} style={{ marginTop: '0.25rem' }}>
             <label>
               Correo electrónico
               <input
@@ -316,10 +317,16 @@ export const UserModal: React.FC<UserModalProps> = ({ user, roles, onClose, onSa
                 className="sec"
                 onClick={() => setIsResetConfirmOpen(true)}
                 disabled={resetting}
-                style={{ fontSize: '0.8rem', whiteSpace: 'nowrap' }}
+                style={{ fontSize: '0.8rem' }}
               >
-                <IconRefresh size={14} />
-                <span>{resetting ? 'Reiniciando...' : `Reiniciar a @${user?.username}`}</span>
+                {resetting ? (
+                  <PastryLoading variant="inline" message="Reiniciando..." size={14} />
+                ) : (
+                  <>
+                    <IconRefresh size={14} />
+                    <span>{`Reiniciar a @${user?.username}`}</span>
+                  </>
+                )}
               </button>
             </div>
           )}
@@ -337,7 +344,18 @@ export const UserModal: React.FC<UserModalProps> = ({ user, roles, onClose, onSa
               </span>
             )}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '165px', overflowY: 'auto', paddingRight: '4px' }}>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem',
+                maxBlockSize: '165px',
+                overflowY: 'auto',
+                scrollbarGutter: 'stable',
+                overscrollBehavior: 'contain',
+                paddingInlineEnd: '4px'
+              }}
+            >
               {roles.map(r => {
                 const isSelected = selectedRoleIds.includes(r.id);
                 const isAdmin = r.name === 'Administrador' || (r.isSystem && r.name.toLowerCase().includes('admin'));
@@ -425,7 +443,13 @@ export const UserModal: React.FC<UserModalProps> = ({ user, roles, onClose, onSa
               Cancelar
             </button>
             <button type="submit" className="pri" disabled={saving}>
-              {saving ? 'Guardando...' : isEditing ? 'Actualizar usuario' : 'Crear usuario'}
+              {saving ? (
+                <PastryLoading variant="inline" message="Guardando..." />
+              ) : isEditing ? (
+                'Actualizar usuario'
+              ) : (
+                'Crear usuario'
+              )}
             </button>
           </div>
         </form>

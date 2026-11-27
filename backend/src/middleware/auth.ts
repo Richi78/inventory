@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { authService } from '../services/auth.service.js';
 import { UserRole } from '../types/auth.js';
 
-export function authenticateToken(req: Request, res: Response, next: NextFunction): void {
+export async function authenticateToken(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.startsWith('Bearer ')
     ? authHeader.slice(7).trim()
@@ -18,7 +18,18 @@ export function authenticateToken(req: Request, res: Response, next: NextFunctio
 
   try {
     const payload = authService.verifyToken(token);
-    req.user = payload;
+    // Cargar roles y permisos en tiempo real desde la base de datos (para reflejar cambios RBAC al instante)
+    const freshUser = await authService.findById(payload.id);
+
+    if (!freshUser) {
+      res.status(401).json({
+        success: false,
+        error: 'Sesión inválida: Tu cuenta de usuario ya no existe'
+      });
+      return;
+    }
+
+    req.user = freshUser;
     next();
   } catch (error) {
     res.status(401).json({

@@ -4,6 +4,7 @@ import { APP_PERMISSIONS, DEFAULT_USER_PERMISSIONS, ALL_ADMIN_PERMISSIONS } from
 import { createRoleSchema, updateRoleSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { IconAdmin, IconAlert, IconClose } from './Icons.js';
+import { PastryLoading } from './PastryLoading.js';
 
 interface RoleModalProps {
   role?: RoleDTO | null;
@@ -188,7 +189,18 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
               </span>
             )}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxHeight: '260px', overflowY: 'auto', paddingRight: '4px' }}>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.65rem',
+                maxBlockSize: '260px',
+                overflowY: 'auto',
+                scrollbarGutter: 'stable',
+                overscrollBehavior: 'contain',
+                paddingInlineEnd: '4px'
+              }}
+            >
               {modules.map(moduleName => {
                 const modulePerms = APP_PERMISSIONS.filter(p => p.module === moduleName);
                 return (
@@ -247,7 +259,13 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
               Cancelar
             </button>
             <button type="submit" className="pri" disabled={saving}>
-              {saving ? 'Guardando...' : isEditing ? 'Actualizar rol' : 'Crear rol'}
+              {saving ? (
+                <PastryLoading variant="inline" message="Guardando..." />
+              ) : isEditing ? (
+                'Actualizar rol'
+              ) : (
+                'Crear rol'
+              )}
             </button>
           </div>
         </form>

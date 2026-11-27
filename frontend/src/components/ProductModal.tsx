@@ -4,6 +4,7 @@ import { productFormSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { NumericInput } from './NumericInput.js';
 import { IconAlert, IconClose, IconPlus, IconTrash } from './Icons.js';
+import { PastryLoading } from './PastryLoading.js';
 
 interface ProductModalProps {
   product?: ProductDetail | null;
@@ -132,7 +133,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             {errors['name'] && <span className="field-error">{errors['name']}</span>}
           </label>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '125px 1fr', gap: '0.625rem' }}>
+          <div className="modal-grid-yield">
             <label>
               Rendimiento
               <NumericInput
@@ -182,7 +183,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       gap: '0.5rem',
-                      padding: '0.4rem 0.5rem',
+                      flexWrap: 'wrap',
+                      padding: '0.45rem 0.5rem',
                       borderRadius: 'var(--radius-sm)',
                       background: 'var(--bg-subtle)',
                       border: '1px solid var(--bd)'
@@ -190,7 +192,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   >
                     <select
                       aria-label={`Insumo ${idx + 1}`}
-                      style={{ flex: 1, marginTop: 0 }}
+                      style={{ flex: '1 1 160px', minWidth: 0, width: 'auto', marginTop: 0 }}
                       value={ing.itemId}
                       onChange={e => handleIngredientChange(idx, 'itemId', e.target.value)}
                     >
@@ -243,7 +245,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               Cancelar
             </button>
             <button type="submit" className="pri" disabled={saving}>
-              {saving ? 'Guardando...' : 'Guardar producto'}
+              {saving ? <PastryLoading variant="inline" message="Guardando..." /> : 'Guardar producto'}
             </button>
           </div>
         </form>

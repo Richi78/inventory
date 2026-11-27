@@ -2,6 +2,7 @@ import React, { useState, useId } from 'react';
 import { useAuth } from '../context/AuthContext.js';
 import { changePasswordSchema } from '../validators/schemas.js';
 import { IconAlert, IconCheck, IconEye, IconEyeOff, IconKey, IconLogout } from './Icons.js';
+import { PastryLoading } from './PastryLoading.js';
 
 export const ChangePasswordView: React.FC = () => {
   const { user, changePassword, logout } = useAuth();
@@ -126,6 +127,7 @@ export const ChangePasswordView: React.FC = () => {
             {errors.newPassword && <span className="field-error">{errors.newPassword}</span>}
 
             <div
+              className="modal-grid-2"
               style={{
                 marginTop: '0.6rem',
                 padding: '0.65rem 0.75rem',
@@ -133,8 +135,6 @@ export const ChangePasswordView: React.FC = () => {
                 borderRadius: 'var(--radius-sm)',
                 border: '1px solid var(--bd)',
                 fontSize: '0.775rem',
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
                 gap: '0.35rem 0.65rem'
               }}
             >
@@ -210,7 +210,7 @@ export const ChangePasswordView: React.FC = () => {
             style={{ width: '100%', padding: '0.68rem', marginBottom: '0.625rem' }}
             disabled={saving}
           >
-            {saving ? 'Guardando contraseña...' : 'Guardar y entrar al sistema'}
+            {saving ? <PastryLoading variant="inline" message="Guardando contraseña..." /> : 'Guardar y entrar al sistema'}
           </button>
 
           <button

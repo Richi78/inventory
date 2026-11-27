@@ -73,6 +73,8 @@ export const orderItemLineSchema = z.object({
 export const productionOrderFormSchema = z.object({
   date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inválida (YYYY-MM-DD)'),
   notes: z.string().trim().optional(),
+  outcome: z.string().trim().min(1).default('Horneado correcto'),
+  tags: z.array(z.string().trim().min(1)).default([]),
   force: z.boolean().default(false),
   items: z.array(orderItemLineSchema).min(1, 'Debes agregar al menos un producto a la orden')
 });

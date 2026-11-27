@@ -4,6 +4,7 @@ import { itemFormSchema, type ItemFormData } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { NumericInput } from './NumericInput.js';
 import { IconAlert, IconClose } from './Icons.js';
+import { PastryLoading } from './PastryLoading.js';
 
 interface ItemModalProps {
   item?: InventoryItem | null;
@@ -112,7 +113,7 @@ export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) =
             {errors.name && <span className="field-error">{errors.name}</span>}
           </label>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.625rem' }}>
+          <div className="modal-grid-2">
             <label>
               Categoría
               <select
@@ -151,7 +152,7 @@ export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) =
             {errors.quantity && <span className="field-error">{errors.quantity}</span>}
           </label>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.625rem' }}>
+          <div className="modal-grid-2">
             <label>
               Umbral urgente (≤)
               <NumericInput
@@ -180,7 +181,7 @@ export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) =
               Cancelar
             </button>
             <button type="submit" className="pri" disabled={saving}>
-              {saving ? 'Guardando...' : 'Guardar insumo'}
+              {saving ? <PastryLoading variant="inline" message="Guardando..." /> : 'Guardar insumo'}
             </button>
           </div>
         </form>

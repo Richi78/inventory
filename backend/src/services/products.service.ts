@@ -5,11 +5,17 @@ import {
   CreateProductionOrderDTO,
   OrderCalculationResult,
   InventoryRequirement,
-  ProductionOrderDetail
+  ProductionOrderDetail,
+  DailyOrderSummary,
+  PaginatedDailyOrdersResult
 } from '../types/products.js';
 import { seedProducts, SeedProduct } from '../data/seedProducts.js';
 import { inventoryService } from './inventory.service.js';
 import { getPrisma } from '../db/index.js';
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
 
 class ProductsService {
   private memoryProducts: Map<string, SeedProduct> = new Map();
@@ -272,6 +278,11 @@ class ProductsService {
     const prodMap = new Map(products.map(p => [p.id, p]));
     const prisma = getPrisma();
 
+    const outcome = dto.outcome?.trim() || 'Horneado correcto';
+    const tags = Array.isArray(dto.tags)
+      ? Array.from(new Set(dto.tags.map(t => t.trim()).filter(Boolean)))
+      : [];
+
     if (prisma) {
       // Transacción atómica en PostgreSQL
       const createdOrder = await prisma.$transaction(async tx => {
@@ -280,6 +291,10 @@ class ProductsService {
           data: {
             date: dto.date,
             notes: dto.notes || null,
+            outcome,
+            tags,
+            createdById: dto.createdById || null,
+            createdByName: dto.createdByName || null,
             items: {
               create: dto.items.map(i => ({
                 productId: i.productId,
@@ -289,10 +304,12 @@ class ProductsService {
           }
         });
 
-        // 2. Descontar inventario y registrar consumos
+        // 2. Descontar inventario y registrar consumos usando el stock más reciente dentro de la transacción
         for (const req of calc.requirements) {
-          const discount = Math.min(req.available, req.needed);
-          const newQty = Math.max(0, req.available - req.needed);
+          const currentItem = await tx.item.findUnique({ where: { id: req.itemId } });
+          const currentAvailable = currentItem ? currentItem.quantity : req.available;
+          const discount = round2(Math.min(currentAvailable, req.needed));
+          const newQty = round2(Math.max(0, currentAvailable - req.needed));
 
           // Actualizar stock del item
           await tx.item.update({
@@ -306,9 +323,9 @@ class ProductsService {
               itemId: req.itemId,
               type: 'out',
               amount: discount,
-              previousQuantity: req.available,
+              previousQuantity: round2(currentAvailable),
               newQuantity: newQty,
-              reason: `Orden de producción (${dto.date})`
+              reason: `Horneado del día (${dto.date}) · ${outcome}`
             }
           });
 
@@ -352,6 +369,10 @@ class ProductsService {
       id: orderId,
       date: dto.date,
       notes: dto.notes,
+      outcome,
+      tags,
+      createdById: dto.createdById,
+      createdByName: dto.createdByName,
       createdAt: new Date().toISOString(),
       items: dto.items.map(itemLine => {
         const p = prodMap.get(itemLine.productId);
@@ -370,12 +391,41 @@ class ProductsService {
     return orderDetail;
   }
 
+  /** Maps a Prisma ProductionOrder record (with items, consumptions, and creator) to DTO. */
+  private mapPrismaOrder(o: any): ProductionOrderDetail {
+    return {
+      id: o.id,
+      date: o.date,
+      notes: o.notes || undefined,
+      outcome: o.outcome || 'Horneado correcto',
+      tags: Array.isArray(o.tags) ? o.tags : [],
+      createdById: o.createdById || undefined,
+      createdByName: o.createdBy?.name || o.createdByName || undefined,
+      createdByUsername: o.createdBy?.username || undefined,
+      createdAt: o.createdAt.toISOString(),
+      items: o.items.map((it: any) => ({
+        productId: it.productId,
+        productName: it.product.name,
+        recipesCount: round2(it.recipesCount),
+        yieldTotal: round2(it.product.yieldQuantity * it.recipesCount),
+        yieldUnit: it.product.yieldUnit
+      })),
+      consumptions: o.consumptions.map((c: any) => ({
+        itemId: c.itemId,
+        itemName: c.item.name,
+        itemUnit: c.item.unit,
+        quantity: round2(c.quantity)
+      }))
+    };
+  }
+
   public async getAllOrders(): Promise<ProductionOrderDetail[]> {
     const prisma = getPrisma();
 
     if (prisma) {
       const orders = await prisma.productionOrder.findMany({
         include: {
+          createdBy: { select: { id: true, name: true, username: true } },
           items: {
             include: { product: true }
           },
@@ -383,31 +433,191 @@ class ProductsService {
             include: { item: true }
           }
         },
-        orderBy: { date: 'desc' }
+        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }]
       });
 
-      return orders.map(o => ({
-        id: o.id,
-        date: o.date,
-        notes: o.notes || undefined,
-        createdAt: o.createdAt.toISOString(),
-        items: o.items.map(it => ({
-          productId: it.productId,
-          productName: it.product.name,
-          recipesCount: it.recipesCount,
-          yieldTotal: it.product.yieldQuantity * it.recipesCount,
-          yieldUnit: it.product.yieldUnit
-        })),
-        consumptions: o.consumptions.map(c => ({
-          itemId: c.itemId,
-          itemName: c.item.name,
-          itemUnit: c.item.unit,
-          quantity: c.quantity
-        }))
-      }));
+      return orders.map(o => this.mapPrismaOrder(o));
     }
 
-    return Array.from(this.memoryOrders.values()).sort((a, b) => b.date.localeCompare(a.date));
+    return Array.from(this.memoryOrders.values()).sort(
+      (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
+    );
+  }
+
+  private buildDailySummaries(orders: ProductionOrderDetail[]): DailyOrderSummary[] {
+    const dayMap = new Map<string, ProductionOrderDetail[]>();
+    for (const order of orders) {
+      const list = dayMap.get(order.date) || [];
+      list.push(order);
+      dayMap.set(order.date, list);
+    }
+
+    const sortedDates = Array.from(dayMap.keys()).sort((a, b) => b.localeCompare(a));
+
+    return sortedDates.map(date => {
+      const dayOrders = dayMap.get(date)!;
+      const productAgg = new Map<
+        string,
+        { productId: string; productName: string; totalRecipes: number; totalYield: number; yieldUnit: string }
+      >();
+      const consumptionAgg = new Map<
+        string,
+        { itemId: string; itemName: string; itemUnit: string; totalConsumed: number }
+      >();
+      let totalRecipesBaked = 0;
+
+      for (const ord of dayOrders) {
+        for (const it of ord.items) {
+          totalRecipesBaked += it.recipesCount;
+          const prev = productAgg.get(it.productId);
+          if (prev) {
+            prev.totalRecipes = round2(prev.totalRecipes + it.recipesCount);
+            prev.totalYield = round2(prev.totalYield + it.yieldTotal);
+          } else {
+            productAgg.set(it.productId, {
+              productId: it.productId,
+              productName: it.productName,
+              totalRecipes: round2(it.recipesCount),
+              totalYield: round2(it.yieldTotal),
+              yieldUnit: it.yieldUnit
+            });
+          }
+        }
+
+        for (const c of ord.consumptions) {
+          const prev = consumptionAgg.get(c.itemId);
+          if (prev) {
+            prev.totalConsumed = round2(prev.totalConsumed + c.quantity);
+          } else {
+            consumptionAgg.set(c.itemId, {
+              itemId: c.itemId,
+              itemName: c.itemName,
+              itemUnit: c.itemUnit,
+              totalConsumed: round2(c.quantity)
+            });
+          }
+        }
+      }
+
+      const okOrdersCount = dayOrders.filter(o => (o.outcome || 'Horneado correcto') === 'Horneado correcto').length;
+      const issueOrdersCount = dayOrders.length - okOrdersCount;
+
+      return {
+        date,
+        ordersCount: dayOrders.length,
+        okOrdersCount,
+        issueOrdersCount,
+        totalRecipesBaked: round2(totalRecipesBaked),
+        productsSummary: Array.from(productAgg.values()).sort((a, b) =>
+          a.productName.localeCompare(b.productName)
+        ),
+        consumptionsSummary: Array.from(consumptionAgg.values()).sort((a, b) =>
+          a.itemName.localeCompare(b.itemName)
+        ),
+        orders: dayOrders
+      };
+    });
+  }
+
+  public async getDailyOrdersSummary(options?: {
+    page?: number;
+    limit?: number;
+    date?: string;
+    fromDate?: string;
+    toDate?: string;
+    outcome?: string;
+  }): Promise<PaginatedDailyOrdersResult> {
+    const page = Math.max(1, options?.page ?? 1);
+    const limit = Math.min(50, Math.max(1, options?.limit ?? 5));
+    const prisma = getPrisma();
+
+    if (prisma) {
+      const where: any = {};
+      if (options?.date) {
+        where.date = options.date;
+      } else if (options?.fromDate || options?.toDate) {
+        where.date = {};
+        if (options.fromDate) where.date.gte = options.fromDate;
+        if (options.toDate) where.date.lte = options.toDate;
+      }
+      if (options?.outcome) {
+        where.outcome = options.outcome;
+      }
+
+      const [groupedDates, totalOrders] = await Promise.all([
+        prisma.productionOrder.groupBy({
+          by: ['date'],
+          where,
+          orderBy: { date: 'desc' }
+        }),
+        prisma.productionOrder.count({ where })
+      ]);
+
+      const totalDays = groupedDates.length;
+      const totalPages = Math.max(1, Math.ceil(totalDays / limit));
+      const safePage = Math.min(page, totalPages);
+      const startIndex = (safePage - 1) * limit;
+      const targetDates = groupedDates.slice(startIndex, startIndex + limit).map(g => g.date);
+
+      if (targetDates.length === 0) {
+        return {
+          days: [],
+          pagination: { page: safePage, limit, totalDays, totalPages, totalOrders }
+        };
+      }
+
+      const pageOrders = await prisma.productionOrder.findMany({
+        where: { ...where, date: { in: targetDates } },
+        include: {
+          createdBy: { select: { id: true, name: true, username: true } },
+          items: { include: { product: true } },
+          consumptions: { include: { item: true } }
+        },
+        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }]
+      });
+
+      const mapped: ProductionOrderDetail[] = pageOrders.map(o => this.mapPrismaOrder(o));
+
+      return {
+        days: this.buildDailySummaries(mapped),
+        pagination: {
+          page: safePage,
+          limit,
+          totalDays,
+          totalPages,
+          totalOrders
+        }
+      };
+    }
+
+    // Fallback en memoria
+    let allOrders = await this.getAllOrders();
+    if (options?.date) {
+      allOrders = allOrders.filter(o => o.date === options.date);
+    } else {
+      if (options?.fromDate) allOrders = allOrders.filter(o => o.date >= options.fromDate!);
+      if (options?.toDate) allOrders = allOrders.filter(o => o.date <= options.toDate!);
+    }
+    if (options?.outcome) {
+      allOrders = allOrders.filter(o => o.outcome === options.outcome);
+    }
+
+    const allDays = this.buildDailySummaries(allOrders);
+    const totalDays = allDays.length;
+    const totalPages = Math.max(1, Math.ceil(totalDays / limit));
+    const safePage = Math.min(page, totalPages);
+    const startIndex = (safePage - 1) * limit;
+
+    return {
+      days: allDays.slice(startIndex, startIndex + limit),
+      pagination: {
+        page: safePage,
+        limit,
+        totalDays,
+        totalPages,
+        totalOrders: allOrders.length
+      }
+    };
   }
 
   public async getOrderById(id: string): Promise<ProductionOrderDetail | undefined> {
@@ -433,7 +643,7 @@ class ProductsService {
         for (const c of order.consumptions) {
           const item = await tx.item.findUnique({ where: { id: c.itemId } });
           if (item) {
-            const restoredQty = item.quantity + c.quantity;
+            const restoredQty = round2(item.quantity + c.quantity);
             await tx.item.update({
               where: { id: c.itemId },
               data: { quantity: restoredQty }
@@ -443,8 +653,8 @@ class ProductsService {
               data: {
                 itemId: c.itemId,
                 type: 'in',
-                amount: c.quantity,
-                previousQuantity: item.quantity,
+                amount: round2(c.quantity),
+                previousQuantity: round2(item.quantity),
                 newQuantity: restoredQty,
                 reason: `Anulación de orden (${order.date})`
               }

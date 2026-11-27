@@ -31,6 +31,8 @@ export const calculateOrderSchema = z.object({
 export const createProductionOrderSchema = z.object({
   date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener formato YYYY-MM-DD'),
   notes: z.string().trim().optional(),
+  outcome: z.string().trim().min(1, 'Debe indicar el resultado del horneado').optional().default('Horneado correcto'),
+  tags: z.array(z.string().trim().min(1)).optional().default([]),
   force: z.boolean().optional().default(false),
   items: z.array(orderItemLineSchema).min(1, 'Debe incluir al menos un producto en la orden')
 });

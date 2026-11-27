@@ -172,10 +172,35 @@ export interface OrderCalculationResult {
   shortageCount: number;
 }
 
+export const BAKE_OUTCOME_OPTIONS = [
+  'Horneado correcto',
+  'Se quemó',
+  'Salió crudo / mal cocido',
+  'Se echó a perder',
+  'Se cayó o rompió',
+  'Defecto de masa o textura',
+  'Prueba de receta'
+] as const;
+
+export const KITCHEN_TAG_OPTIONS = [
+  'Exceso de temperatura',
+  'Horno descalibrado',
+  'Error de pesaje',
+  'Ingrediente vencido',
+  'Desmolde difícil',
+  'Falla eléctrica',
+  'Aprobado calidad'
+] as const;
+
 export interface ProductionOrderDetail {
   id: string;
   date: string;
   notes?: string;
+  outcome: string;
+  tags: string[];
+  createdById?: string;
+  createdByName?: string;
+  createdByUsername?: string;
   createdAt: string;
   items: Array<{
     productId: string;
@@ -195,6 +220,41 @@ export interface ProductionOrderDetail {
 export interface ProductionOrderFormData {
   date: string;
   notes?: string;
+  outcome?: string;
+  tags?: string[];
   force: boolean;
   items: Array<{ productId: string; recipesCount: number }>;
+}
+
+export interface DailyOrderSummary {
+  date: string;
+  ordersCount: number;
+  okOrdersCount: number;
+  issueOrdersCount: number;
+  totalRecipesBaked: number;
+  productsSummary: Array<{
+    productId: string;
+    productName: string;
+    totalRecipes: number;
+    totalYield: number;
+    yieldUnit: string;
+  }>;
+  consumptionsSummary: Array<{
+    itemId: string;
+    itemName: string;
+    itemUnit: string;
+    totalConsumed: number;
+  }>;
+  orders: ProductionOrderDetail[];
+}
+
+export interface PaginatedDailyOrdersResult {
+  days: DailyOrderSummary[];
+  pagination: {
+    page: number;
+    limit: number;
+    totalDays: number;
+    totalPages: number;
+    totalOrders: number;
+  };
 }

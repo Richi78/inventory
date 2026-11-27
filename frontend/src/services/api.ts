@@ -13,7 +13,8 @@ import type {
   ProductFormData,
   ProductionOrderDetail,
   ProductionOrderFormData,
-  OrderCalculationResult
+  OrderCalculationResult,
+  PaginatedDailyOrdersResult
 } from '../types/index.js';
 import type { LoginFormData, ItemFormData } from '../validators/schemas.js';
 
@@ -53,6 +54,10 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
       localStorage.removeItem('inventory_token');
       localStorage.removeItem('inventory_user');
       window.dispatchEvent(new Event('auth:unauthorized'));
+    }
+
+    if (response.status === 403 && !endpoint.includes('/auth/me')) {
+      window.dispatchEvent(new Event('auth:permissions-stale'));
     }
 
     const message = data?.error || data?.message || `Error ${response.status}: ${response.statusText}`;
@@ -182,6 +187,28 @@ export const api = {
   orders: {
     async getAll(): Promise<ProductionOrderDetail[]> {
       const res = await request<{ success: boolean; data: ProductionOrderDetail[] }>('/orders');
+      return res.data;
+    },
+
+    async getDailySummary(params?: {
+      page?: number;
+      limit?: number;
+      date?: string;
+      fromDate?: string;
+      toDate?: string;
+      outcome?: string;
+    }): Promise<PaginatedDailyOrdersResult> {
+      const qs = new URLSearchParams();
+      if (params?.page) qs.append('page', String(params.page));
+      if (params?.limit) qs.append('limit', String(params.limit));
+      if (params?.date) qs.append('date', params.date);
+      if (params?.fromDate) qs.append('fromDate', params.fromDate);
+      if (params?.toDate) qs.append('toDate', params.toDate);
+      if (params?.outcome) qs.append('outcome', params.outcome);
+      const query = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await request<{ success: boolean; data: PaginatedDailyOrdersResult }>(
+        `/orders/daily${query}`
+      );
       return res.data;
     },
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { IconAlert, IconClose } from './Icons.js';
+import { PastryLoading } from './PastryLoading.js';
 
 interface ConfirmModalProps {
   title: string;
@@ -79,7 +80,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             onClick={handleConfirm}
             disabled={loading}
           >
-            {loading ? 'Procesando...' : confirmText}
+            {loading ? <PastryLoading variant="inline" message="Procesando..." /> : confirmText}
           </button>
         </div>
       </div>

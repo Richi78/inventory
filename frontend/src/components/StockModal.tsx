@@ -4,6 +4,7 @@ import { stockAdjustmentFormSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { NumericInput } from './NumericInput.js';
 import { IconAlert, IconClose, IconMinus, IconPlus } from './Icons.js';
+import { PastryLoading } from './PastryLoading.js';
 
 interface StockModalProps {
   item: InventoryItem;
@@ -83,7 +84,9 @@ export const StockModal: React.FC<StockModalProps> = ({ item, type, onClose, onC
             marginBottom: '0.85rem',
             display: 'flex',
             justifyContent: 'space-between',
-            alignItems: 'center'
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.35rem 0.75rem'
           }}
         >
           <span style={{ fontWeight: 600 }}>{item.name}</span>
@@ -146,7 +149,13 @@ export const StockModal: React.FC<StockModalProps> = ({ item, type, onClose, onC
               Cancelar
             </button>
             <button type="submit" className="pri" disabled={saving}>
-              {saving ? 'Guardando...' : isBuy ? 'Confirmar Compra' : 'Confirmar Retiro'}
+              {saving ? (
+                <PastryLoading variant="inline" message="Guardando..." />
+              ) : isBuy ? (
+                'Confirmar Compra'
+              ) : (
+                'Confirmar Retiro'
+              )}
             </button>
           </div>
         </form>

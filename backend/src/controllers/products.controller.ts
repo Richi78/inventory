@@ -107,7 +107,12 @@ export class ProductsController {
 
   public async createOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const order = await productsService.createOrder(req.body);
+      const payload = {
+        ...req.body,
+        createdById: req.user?.id,
+        createdByName: req.user?.name
+      };
+      const order = await productsService.createOrder(payload);
       res.status(201).json({
         success: true,
         message: 'Orden de producción registrada y stock descontado con éxito',
@@ -125,6 +130,33 @@ export class ProductsController {
         success: true,
         count: orders.length,
         data: orders
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getDailySummary(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const page = req.query.page ? Math.max(1, parseInt(String(req.query.page), 10) || 1) : 1;
+      const limit = req.query.limit ? Math.min(50, Math.max(1, parseInt(String(req.query.limit), 10) || 5)) : 5;
+      const date = req.query.date ? String(req.query.date).trim() : undefined;
+      const fromDate = req.query.fromDate ? String(req.query.fromDate).trim() : undefined;
+      const toDate = req.query.toDate ? String(req.query.toDate).trim() : undefined;
+      const outcome = req.query.outcome ? String(req.query.outcome).trim() : undefined;
+
+      const result = await productsService.getDailyOrdersSummary({
+        page,
+        limit,
+        date,
+        fromDate,
+        toDate,
+        outcome
+      });
+
+      res.json({
+        success: true,
+        data: result
       });
     } catch (error) {
       next(error);

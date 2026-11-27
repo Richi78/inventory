@@ -15,6 +15,13 @@ router.get(
   (req, res, next) => productsController.getAllOrders(req, res, next)
 );
 
+// Resumen consolidado por día (qué se horneó y qué se consumió) con paginación: Requiere 'orders:view'
+router.get(
+  '/daily',
+  requirePermission('orders:view'),
+  (req, res, next) => productsController.getDailySummary(req, res, next)
+);
+
 // Calcular insumos necesarios vs disponibles en vivo: Requiere 'orders:view'
 router.post(
   '/calculate',

@@ -43,6 +43,10 @@ export interface OrderItemLineDTO {
 export interface CreateProductionOrderDTO {
   date: string;
   notes?: string;
+  outcome?: string;
+  tags?: string[];
+  createdById?: string;
+  createdByName?: string;
   force?: boolean;
   items: OrderItemLineDTO[];
 }
@@ -68,6 +72,11 @@ export interface ProductionOrderDetail {
   id: string;
   date: string;
   notes?: string;
+  outcome: string;
+  tags: string[];
+  createdById?: string;
+  createdByName?: string;
+  createdByUsername?: string;
   createdAt: string;
   items: Array<{
     productId: string;
@@ -82,4 +91,37 @@ export interface ProductionOrderDetail {
     itemUnit: string;
     quantity: number;
   }>;
+}
+
+export interface DailyOrderSummary {
+  date: string; // YYYY-MM-DD
+  ordersCount: number;
+  okOrdersCount: number;
+  issueOrdersCount: number;
+  totalRecipesBaked: number;
+  productsSummary: Array<{
+    productId: string;
+    productName: string;
+    totalRecipes: number;
+    totalYield: number;
+    yieldUnit: string;
+  }>;
+  consumptionsSummary: Array<{
+    itemId: string;
+    itemName: string;
+    itemUnit: string;
+    totalConsumed: number;
+  }>;
+  orders: ProductionOrderDetail[];
+}
+
+export interface PaginatedDailyOrdersResult {
+  days: DailyOrderSummary[];
+  pagination: {
+    page: number;
+    limit: number;
+    totalDays: number;
+    totalPages: number;
+    totalOrders: number;
+  };
 }

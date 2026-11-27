@@ -202,8 +202,26 @@ class AuthService {
           description: dto.description !== undefined ? dto.description.trim() : undefined,
           permissions: dto.permissions !== undefined ? dto.permissions : undefined
         },
-        include: { _count: { select: { users: true } } }
+        include: {
+          _count: { select: { users: true } },
+          users: { include: { roles: true } }
+        }
       });
+
+      // Sincronizar caché de permisos acumulados en cada usuario afectado por este rol
+      if (dto.permissions !== undefined && updated.users.length > 0) {
+        for (const u of updated.users) {
+          const isUserAdmin = u.role === 'admin' || u.roles.some(r => r.name === 'Administrador');
+          const accumulatedPermissions = isUserAdmin
+            ? [...ALL_ADMIN_PERMISSIONS]
+            : Array.from(new Set(u.roles.flatMap(r => r.permissions || [])));
+
+          await prisma.user.update({
+            where: { id: u.id },
+            data: { permissions: accumulatedPermissions }
+          });
+        }
+      }
 
       return {
         id: updated.id,

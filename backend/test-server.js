@@ -40,14 +40,27 @@ const server = app.listen(0, async () => {
     if (!operatorLoginByUsernameRes.ok) throw new Error(operatorDataByUsername.error || 'Fallo login operador con username');
     console.log(`[TEST] Login Operador con USERNAME ('operador'): OK (${operatorDataByUsername.data.user.name})`);
 
-    // 2. Obtener roles disponibles
-    const rolesRes = await fetch(`${baseUrl}/api/auth/roles`, {
-      headers: { Authorization: `Bearer ${adminToken}` }
+    // 2. Crear roles temporales aislados para pruebas RBAC (para no depender de cambios en roles existentes)
+    const testOpRoleRes = await fetch(`${baseUrl}/api/auth/roles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        name: `TestOperador_${Date.now()}`,
+        permissions: ['inventory:view', 'inventory:adjust']
+      })
     });
-    const rolesData = await rolesRes.json();
-    const operatorRole = rolesData.data.find(r => r.name === 'Operador de Taller');
-    const bakerRole = rolesData.data.find(r => r.name === 'Pastelero / Chef');
-    console.log(`[TEST] Roles para prueba: Operador (${operatorRole.id}) y Pastelero (${bakerRole.id})`);
+    const operatorRole = (await testOpRoleRes.json()).data;
+
+    const testBakerRoleRes = await fetch(`${baseUrl}/api/auth/roles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        name: `TestPastelero_${Date.now()}`,
+        permissions: ['products:view', 'products:manage']
+      })
+    });
+    const bakerRole = (await testBakerRoleRes.json()).data;
+    console.log(`[TEST] Roles temporales para prueba: Operador (${operatorRole.id}) y Pastelero (${bakerRole.id})`);
 
     // 3. Crear usuario con MÚLTIPLES ROLES (Operador + Pastelero) y USERNAME opcional
     const multiRoleEmail = `staff_multi_${Date.now()}@celiciosa.com`;
@@ -138,12 +151,12 @@ const server = app.listen(0, async () => {
     console.log(`[TEST] Usuario actualizado a un solo rol: ${JSON.stringify(updatedUserData.data.roleNames)}`);
     console.log(`       Nuevos permisos acumulados: ${JSON.stringify(updatedUserData.data.permissions)}`);
 
-    // 6. Ahora Laura ya NO tiene 'products:manage', intentar crear producto debe responder 403
+    // 6. Con el MISMO token ya logeado (userToken), Laura ya NO tiene 'products:manage' -> debe responder 403 al instante
     const blockedProdRes = await fetch(`${baseUrl}/api/products`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${userToken}` // token antiguo o nuevo endpoint de me
+        Authorization: `Bearer ${userToken}`
       },
       body: JSON.stringify({
         name: `Galletas Prohibidas ${Date.now()}`,
@@ -151,6 +164,66 @@ const server = app.listen(0, async () => {
         yieldUnit: 'unidades',
         ingredients: [{ itemId: 'item-1', quantity: 150 }]
       })
+    });
+    console.log(`[TEST] Token antiguo tras quitar rol Pastelero -> POST /api/products: Status ${blockedProdRes.status} (esperado 403)`);
+    if (blockedProdRes.status !== 403) {
+      throw new Error(`Esperado 403 con token existente tras remover rol, obtenido ${blockedProdRes.status}`);
+    }
+
+    // 6b. Verificar /api/auth/me con el mismo userToken refleja permisos actualizados
+    const meAfterRemoveRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${userToken}` }
+    });
+    const meAfterRemove = (await meAfterRemoveRes.json()).data;
+    if (meAfterRemove.permissions.includes('products:manage')) {
+      throw new Error('/api/auth/me sigue mostrando products:manage');
+    }
+    console.log(`[TEST] /api/auth/me refleja cambios en tiempo real (${meAfterRemove.permissions.length} permisos)`);
+
+    // 6c. Probar edición directa de PERMISOS DE UN ROL mientras Laura ya está logueada
+    const customRoleRes = await fetch(`${baseUrl}/api/auth/roles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        name: `RolDinamico_${Date.now()}`,
+        description: 'Prueba actualización en vivo',
+        permissions: ['inventory:view']
+      })
+    });
+    const customRole = (await customRoleRes.json()).data;
+
+    // Asignar ese rol dinámico a Laura
+    await fetch(`${baseUrl}/api/auth/users/${newUser.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ roleIds: [customRole.id] })
+    });
+
+    // Ahora agregar 'products:manage' al rol dinámico SIN que Laura vuelva a iniciar sesión
+    await fetch(`${baseUrl}/api/auth/roles/${customRole.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ permissions: ['inventory:view', 'products:manage'] })
+    });
+
+    const meAfterRoleEditRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${userToken}` }
+    });
+    const meAfterRoleEdit = (await meAfterRoleEditRes.json()).data;
+    console.log(`[TEST] Permisos de Laura tras editar su Rol en vivo (sin re-login): ${JSON.stringify(meAfterRoleEdit.permissions)}`);
+    if (!meAfterRoleEdit.permissions.includes('products:manage')) {
+      throw new Error('Los cambios al rol no se reflejaron en el usuario ya logeado');
+    }
+
+    // Quitar rol dinámico antes de borrarlo
+    await fetch(`${baseUrl}/api/auth/users/${newUser.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ roleIds: [operatorRole.id] })
+    });
+    await fetch(`${baseUrl}/api/auth/roles/${customRole.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
     });
 
     // 7. Limpiar datos de prueba de Laura
@@ -313,14 +386,172 @@ const server = app.listen(0, async () => {
     console.log(`[TEST] Login tras reset exitoso con username. mustChangePassword: ${postResetData.data.user.mustChangePassword} (esperado true)`);
     if (!postResetData.data.user.mustChangePassword) throw new Error('Tras reset mustChangePassword debe ser true');
 
-    // 8i. Limpiar usuario Carlos
+    // 8i. Limpiar usuario Carlos y roles temporales
     await fetch(`${baseUrl}/api/auth/users/${carlosUser.id}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${adminToken}` }
     });
-    console.log(`[TEST] Limpieza de usuario Carlos completada.`);
+    await fetch(`${baseUrl}/api/auth/roles/${operatorRole.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    await fetch(`${baseUrl}/api/auth/roles/${bakerRole.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    console.log(`[TEST] Limpieza de usuario Carlos y roles temporales completada.`);
 
-    console.log('\n✅ ¡Todas las pruebas de RBAC, PASSWORD = USERNAME INICIAL, FORZADO DE CAMBIO Y REINICIO pasaron exitosamente!');
+    // =========================================================================
+    // 9. PRUEBA DE ORDEN DEL DÍA: MEDIAS RECETAS, DESCUENTO AL INVENTARIO, CONSUMO POR DÍA Y PAGINACIÓN
+    // =========================================================================
+    console.log('\n--- PRUEBA: HORNEADO POR FRACCIONES, DESCUENTO DE STOCK Y RESUMEN DIARIO PAGINADO ---');
+    const itemBeforeRes = await fetch(`${baseUrl}/api/items/item-1`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const itemBefore = (await itemBeforeRes.json()).data;
+    const initialQty = itemBefore.quantity;
+
+    // Crear producto de prueba que usa 100 unidades de item-1 por receta completa
+    const testProdRes = await fetch(`${baseUrl}/api/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        name: `Panecillos Test ${Date.now()}`,
+        yieldQuantity: 20,
+        yieldUnit: 'piezas',
+        ingredients: [{ itemId: 'item-1', quantity: 100 }]
+      })
+    });
+    const testProd = (await testProdRes.json()).data;
+
+    const testDate1 = '2099-01-10';
+    const testDate2 = '2099-01-11';
+
+    // Tanda 1 (2099-01-10): Media receta (0.5 -> descuenta 50) con outcome por defecto ('Horneado correcto')
+    const ord1Res = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        date: testDate1,
+        notes: 'Tanda mañana media receta',
+        force: true,
+        items: [{ productId: testProd.id, recipesCount: 0.5 }]
+      })
+    });
+    const ord1 = (await ord1Res.json()).data;
+    if (!ord1Res.ok) throw new Error('Error creando orden media receta');
+    if (ord1.outcome !== 'Horneado correcto' || ord1.createdByUsername !== 'admin' || !ord1.createdByName) {
+      throw new Error(`Metadatos por defecto en ord1 incorrectos: outcome=${ord1.outcome}, createdBy=${ord1.createdByName} (${ord1.createdByUsername})`);
+    }
+    console.log(`[TEST] Tanda 1 registrada por ${ord1.createdByName} (@${ord1.createdByUsername}) · Resultado: ${ord1.outcome}`);
+
+    // Tanda 2 (2099-01-10): Un cuarto de receta (0.25 -> descuenta 25) con incidente y tags de cocina
+    const ord2Res = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        date: testDate1,
+        notes: 'Tanda tarde cuarto de receta',
+        outcome: 'Se quemó',
+        tags: ['Exceso de temperatura', 'Horno descalibrado'],
+        force: true,
+        items: [{ productId: testProd.id, recipesCount: 0.25 }]
+      })
+    });
+    const ord2 = (await ord2Res.json()).data;
+    if (!ord2Res.ok || ord2.outcome !== 'Se quemó' || ord2.tags.length !== 2) {
+      throw new Error(`Resultado/tags de ord2 incorrectos: outcome=${ord2?.outcome}, tags=${JSON.stringify(ord2?.tags)}`);
+    }
+
+    // Tanda 3 (2099-01-11): Receta completa (1 -> descuenta 100) con merma
+    const ord3Res = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        date: testDate2,
+        notes: 'Tanda completa día 2',
+        outcome: 'Se echó a perder',
+        tags: ['Ingrediente vencido'],
+        force: true,
+        items: [{ productId: testProd.id, recipesCount: 1 }]
+      })
+    });
+    const ord3 = (await ord3Res.json()).data;
+    if (!ord3Res.ok || ord3.outcome !== 'Se echó a perder') {
+      throw new Error(`Resultado de ord3 incorrecto: ${ord3?.outcome}`);
+    }
+
+    // Verificar que del inventario se restaron exactamente 50 + 25 + 100 = 175
+    const itemAfterRes = await fetch(`${baseUrl}/api/items/item-1`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const itemAfter = (await itemAfterRes.json()).data;
+    const expectedAfter = Math.max(0, Math.round((initialQty - 175) * 100) / 100);
+    console.log(`[TEST] Stock antes: ${initialQty} -> Stock después de 1.75 recetas: ${itemAfter.quantity} (esperado ${expectedAfter})`);
+    if (Math.abs(itemAfter.quantity - expectedAfter) > 0.01) {
+      throw new Error(`Descuento de inventario incorrecto: esperado ${expectedAfter}, obtenido ${itemAfter.quantity}`);
+    }
+
+    // Consultar consumo consolidado por fecha específica (2099-01-10 -> 0.75 recetas, 75 consumidos, 1 ok y 1 con novedad)
+    const dailyFilterRes = await fetch(`${baseUrl}/api/orders/daily?date=${testDate1}&page=1&limit=5`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const dailyFilterData = (await dailyFilterRes.json()).data;
+    if (dailyFilterData.days.length !== 1) throw new Error('Debe devolver exactamente 1 día filtrado');
+    const day1 = dailyFilterData.days[0];
+    console.log(`[TEST] Resumen consolidado ${testDate1}: ${day1.ordersCount} tandas (${day1.okOrdersCount} ok / ${day1.issueOrdersCount} novedades), ${day1.totalRecipesBaked} recetas, consumo=${day1.consumptionsSummary[0].totalConsumed}`);
+    if (
+      day1.ordersCount !== 2 ||
+      day1.okOrdersCount !== 1 ||
+      day1.issueOrdersCount !== 1 ||
+      Math.abs(day1.totalRecipesBaked - 0.75) > 0.01 ||
+      Math.abs(day1.consumptionsSummary[0].totalConsumed - 75) > 0.01
+    ) {
+      throw new Error('Consolidado diario por fecha no coincide');
+    }
+
+    // Verificar filtro por outcome en /api/orders/daily
+    const outcomeFilterRes = await fetch(
+      `${baseUrl}/api/orders/daily?date=${testDate1}&outcome=${encodeURIComponent('Se quemó')}`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    const outcomeFilterData = (await outcomeFilterRes.json()).data;
+    if (
+      outcomeFilterData.days.length !== 1 ||
+      outcomeFilterData.days[0].ordersCount !== 1 ||
+      outcomeFilterData.days[0].orders[0].outcome !== 'Se quemó' ||
+      outcomeFilterData.days[0].orders[0].createdByUsername !== 'admin'
+    ) {
+      throw new Error('Filtro por outcome en /api/orders/daily falló');
+    }
+    console.log('[TEST] Filtro por outcome ("Se quemó") y autor verificado correctamente.');
+
+    // Probar paginación por día (limit=1 en rango testDate1..testDate2)
+    const page1Res = await fetch(`${baseUrl}/api/orders/daily?fromDate=${testDate1}&toDate=${testDate2}&page=1&limit=1`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const page1Data = (await page1Res.json()).data;
+    console.log(`[TEST] Paginación diaria pág 1/2: totalDays=${page1Data.pagination.totalDays}, totalPages=${page1Data.pagination.totalPages}, fecha=${page1Data.days[0].date}`);
+    if (page1Data.pagination.totalDays !== 2 || page1Data.pagination.totalPages !== 2 || page1Data.days[0].date !== testDate2) {
+      throw new Error('Paginación de días falló en página 1');
+    }
+
+    // Limpiar y devolver insumos al inventario anulando las 3 órdenes
+    await fetch(`${baseUrl}/api/orders/${ord1.id}/undo`, { method: 'DELETE', headers: { Authorization: `Bearer ${adminToken}` } });
+    await fetch(`${baseUrl}/api/orders/${ord2.id}/undo`, { method: 'DELETE', headers: { Authorization: `Bearer ${adminToken}` } });
+    await fetch(`${baseUrl}/api/orders/${ord3.id}/undo`, { method: 'DELETE', headers: { Authorization: `Bearer ${adminToken}` } });
+    await fetch(`${baseUrl}/api/products/${testProd.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${adminToken}` } });
+
+    const itemRestoredRes = await fetch(`${baseUrl}/api/items/item-1`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const itemRestored = (await itemRestoredRes.json()).data;
+    console.log(`[TEST] Stock restaurado tras anular órdenes de prueba: ${itemRestored.quantity} (esperado ${initialQty})`);
+    if (Math.abs(itemRestored.quantity - initialQty) > 0.01) {
+      throw new Error(`El stock restaurado no coincide: esperado ${initialQty}, obtenido ${itemRestored.quantity}`);
+    }
+
+    console.log('\n✅ ¡Todas las pruebas de RBAC, SEGURIDAD, HORNEADO FRACCIONADO, CONSUMO DIARIO Y PAGINACIÓN pasaron exitosamente!');
   } catch (err) {
     console.error('❌ Error en test:', err);
     process.exitCode = 1;

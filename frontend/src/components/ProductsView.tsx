@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext.js';
 import { api } from '../services/api.js';
 import { ProductModal } from './ProductModal.js';
 import { ConfirmModal } from './ConfirmModal.js';
+import { Pagination } from './Pagination.js';
+import { PastryLoading } from './PastryLoading.js';
 import { IconPlus, IconEdit, IconTrash, IconSearch, IconAlert, IconRecipes, IconClose } from './Icons.js';
 
 interface ProductsViewProps {
@@ -17,6 +19,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(9);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductDetail | null>(null);
@@ -48,6 +52,13 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
         p.ingredients.some(ing => ing.itemName.toLowerCase().includes(q))
     );
   }, [products, query]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedProducts = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredProducts.slice(start, start + pageSize);
+  }, [filteredProducts, safePage, pageSize]);
 
   const handleOpenNew = () => {
     if (!canManage) return;
@@ -131,9 +142,10 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
       )}
 
       {loading ? (
-        <div className="empty-state">
-          <p style={{ margin: 0 }}>Cargando catálogo de recetas...</p>
-        </div>
+        <PastryLoading
+          message="Cargando catálogo de recetas..."
+          subtitle="Preparando fórmulas, ingredientes y rendimientos"
+        />
       ) : filteredProducts.length === 0 ? (
         <div className="empty-state">
           <div style={{ marginBottom: '0.5rem', color: 'var(--mu)' }}>
@@ -155,8 +167,9 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
           )}
         </div>
       ) : (
-        <div className="recipes-grid">
-          {filteredProducts.map(p => (
+        <>
+          <div className="recipes-grid">
+            {paginatedProducts.map(p => (
             <article key={p.id} className="card">
               <header style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem' }}>
                 <div>
@@ -230,7 +243,24 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
               </div>
             </article>
           ))}
-        </div>
+          </div>
+
+          {filteredProducts.length > 9 && (
+            <Pagination
+              page={safePage}
+              totalPages={totalPages}
+              totalItems={filteredProducts.length}
+              pageSize={pageSize}
+              itemLabel="recetas"
+              onPageChange={setPage}
+              onPageSizeChange={nextSize => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
+              pageSizeOptions={[9, 18, 30]}
+            />
+          )}
+        </>
       )}
 
       {isModalOpen && canManage && (

@@ -21,17 +21,18 @@ model Role {
 }
 
 model User {
-  id                 String   @id @default(uuid())
+  id                 String            @id @default(uuid())
   name               String
-  email              String   @unique
-  username           String   @unique
-  passwordHash       String   @map("password_hash")
-  mustChangePassword Boolean  @default(false) @map("must_change_password")
-  role               String   @default("user") // "admin" | "user"
+  email              String            @unique
+  username           String            @unique
+  passwordHash       String            @map("password_hash")
+  mustChangePassword Boolean           @default(false) @map("must_change_password")
+  role               String            @default("user") // "admin" | "user"
   roles              Role[]
-  permissions        String[] @default([])
-  createdAt          DateTime @default(now()) @map("created_at")
-  updatedAt          DateTime @updatedAt @map("updated_at")
+  permissions        String[]          @default([])
+  productionOrders   ProductionOrder[]
+  createdAt          DateTime          @default(now()) @map("created_at")
+  updatedAt          DateTime          @updatedAt @map("updated_at")
 
   @@map("users")
 }
@@ -93,12 +94,17 @@ model ProductIngredient {
 }
 
 model ProductionOrder {
-  id           String                       @id @default(uuid())
-  date         String                       // YYYY-MM-DD
-  notes        String?
-  createdAt    DateTime                     @default(now()) @map("created_at")
-  items        ProductionOrderItem[]
-  consumptions ProductionOrderConsumption[]
+  id            String                       @id @default(uuid())
+  date          String                       // YYYY-MM-DD
+  outcome       String                       @default("Horneado correcto")
+  tags          String[]                     @default([])
+  notes         String?
+  createdById   String?                      @map("created_by_id")
+  createdBy     User?                        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdByName String?                      @map("created_by_name")
+  createdAt     DateTime                     @default(now()) @map("created_at")
+  items         ProductionOrderItem[]
+  consumptions  ProductionOrderConsumption[]
 
   @@map("production_orders")
 }

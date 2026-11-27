@@ -63,10 +63,9 @@ export class AuthController {
         return;
       }
 
-      const user = await authService.findById(req.user.id);
       res.json({
         success: true,
-        data: user || req.user
+        data: req.user
       });
     } catch (error) {
       next(error);

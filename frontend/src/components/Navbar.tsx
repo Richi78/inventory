@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useId, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext.js';
 import {
   IconInventory,
@@ -7,7 +7,8 @@ import {
   IconAdmin,
   IconLogout,
   IconSun,
-  IconMoon
+  IconMoon,
+  IconMenu
 } from './Icons.js';
 
 export type ActiveTab = 'inv' | 'prod' | 'ord' | 'admin';
@@ -36,6 +37,111 @@ function getEffectiveScheme(): 'light' | 'dark' {
 export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
   const { user, isAdmin, hasPermission, logout } = useAuth();
   const [renderedScheme, setRenderedScheme] = useState<'light' | 'dark'>(() => getEffectiveScheme());
+  const [isWide, setIsWide] = useState(true);
+  const [isMeasuring, setIsMeasuring] = useState(false);
+  const [fallbackOpen, setFallbackOpen] = useState(false);
+
+  const navMenuId = useId();
+  const headerRef = useRef<HTMLElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const navMenuRef = useRef<HTMLDivElement>(null);
+  const failedAtWidthRef = useRef<number>(0);
+
+  const supportsPopover =
+    typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
+
+  const syncPopoverState = useCallback(
+    (wide: boolean, wasOpen: boolean) => {
+      const navEl = navMenuRef.current;
+      if (!navEl) return;
+
+      if (supportsPopover) {
+        if (wide) {
+          navEl.removeAttribute('popover');
+        } else {
+          navEl.setAttribute('popover', 'auto');
+          if (wasOpen && typeof navEl.showPopover === 'function') {
+            try {
+              navEl.showPopover();
+            } catch {
+              // ignore if already open or detached
+            }
+          }
+        }
+      } else if (wide) {
+        setFallbackOpen(false);
+      }
+    },
+    [supportsPopover]
+  );
+
+  const measureLayout = useCallback(() => {
+    const header = headerRef.current;
+    const inner = innerRef.current;
+    const navEl = navMenuRef.current;
+    if (!header || !inner || !navEl) return;
+
+    const wasOpen = supportsPopover && navEl.matches(':popover-open');
+
+    setIsMeasuring(true);
+    header.classList.add('is-measuring', 'is-wide');
+    if (supportsPopover) {
+      navEl.removeAttribute('popover');
+    }
+
+    const fits = inner.scrollWidth <= inner.clientWidth;
+    if (fits) {
+      failedAtWidthRef.current = 0;
+    } else {
+      failedAtWidthRef.current = header.clientWidth;
+      header.classList.remove('is-wide');
+    }
+
+    syncPopoverState(fits, wasOpen && !fits);
+    setIsWide(fits);
+
+    requestAnimationFrame(() => {
+      header.classList.remove('is-measuring');
+      setIsMeasuring(false);
+    });
+  }, [supportsPopover, syncPopoverState]);
+
+  useLayoutEffect(() => {
+    measureLayout();
+  }, [measureLayout, user?.id, user?.name, isAdmin]);
+
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+
+    const observer = new ResizeObserver(() => {
+      if (header.classList.contains('is-wide') || header.clientWidth > failedAtWidthRef.current) {
+        measureLayout();
+      }
+    });
+
+    observer.observe(header);
+    document.fonts?.ready.then(() => {
+      measureLayout();
+    });
+
+    return () => observer.disconnect();
+  }, [measureLayout]);
+
+  const handleSelectNavTab = (tab: ActiveTab) => {
+    onSelectTab(tab);
+    if (!isWide) {
+      if (supportsPopover && typeof navMenuRef.current?.hidePopover === 'function') {
+        try {
+          navMenuRef.current.hidePopover();
+        } catch {
+          // ignore if closed
+        }
+      } else {
+        setFallbackOpen(false);
+      }
+    }
+  };
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -79,27 +185,47 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
   };
 
   return (
-    <header className="navbar">
-      <div className="navbar-inner">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
-          <div className="brand-lockup">
-            <div className="brand-emblem" aria-hidden="true">
-              🧁
-            </div>
-            <div>
-              <div className="brand-title">Celiciosa</div>
-              <div className="brand-subtitle">Gestión del Taller</div>
-            </div>
+    <header
+      ref={headerRef}
+      className={`navbar site-header${isWide ? ' is-wide' : ''}${isMeasuring ? ' is-measuring' : ''}`}
+    >
+      <div ref={innerRef} className="navbar-inner">
+        <div className="brand-lockup">
+          <div className="brand-emblem" aria-hidden="true">
+            🧁
           </div>
+          <div>
+            <div className="brand-title">Celiciosa</div>
+            <div className="brand-subtitle">Gestión del Taller</div>
+          </div>
+        </div>
 
-          {user && (
-            <nav className="nav-pills" aria-label="Navegación principal">
+        {user && (
+          <nav className="site-nav" aria-label="Navegación principal">
+            <button
+              type="button"
+              className="sec nav-menu-btn"
+              popoverTarget={supportsPopover ? navMenuId : undefined}
+              popoverTargetAction={supportsPopover ? 'toggle' : undefined}
+              aria-controls={navMenuId}
+              aria-expanded={!supportsPopover ? fallbackOpen : undefined}
+              onClick={!supportsPopover ? () => setFallbackOpen(prev => !prev) : undefined}
+            >
+              <IconMenu size={16} />
+              <span>Menú</span>
+            </button>
+
+            <div
+              ref={navMenuRef}
+              id={navMenuId}
+              className={`nav-pills${!isWide && !supportsPopover && fallbackOpen ? ' is-open-fallback' : ''}`}
+            >
               {hasPermission('inventory:view') && (
                 <button
                   type="button"
                   className="nav-tab"
                   aria-current={activeTab === 'inv' ? 'page' : undefined}
-                  onClick={() => onSelectTab('inv')}
+                  onClick={() => handleSelectNavTab('inv')}
                 >
                   <IconInventory size={16} />
                   <span>Inventario</span>
@@ -111,7 +237,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
                   type="button"
                   className="nav-tab"
                   aria-current={activeTab === 'prod' ? 'page' : undefined}
-                  onClick={() => onSelectTab('prod')}
+                  onClick={() => handleSelectNavTab('prod')}
                 >
                   <IconRecipes size={16} />
                   <span>Recetas</span>
@@ -123,7 +249,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
                   type="button"
                   className="nav-tab"
                   aria-current={activeTab === 'ord' ? 'page' : undefined}
-                  onClick={() => onSelectTab('ord')}
+                  onClick={() => handleSelectNavTab('ord')}
                 >
                   <IconOrders size={16} />
                   <span>Orden del día</span>
@@ -135,15 +261,15 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
                   type="button"
                   className="nav-tab"
                   aria-current={activeTab === 'admin' ? 'page' : undefined}
-                  onClick={() => onSelectTab('admin')}
+                  onClick={() => handleSelectNavTab('admin')}
                 >
                   <IconAdmin size={16} />
                   <span>Panel de Control</span>
                 </button>
               )}
-            </nav>
-          )}
-        </div>
+            </div>
+          </nav>
+        )}
 
         {user && (
           <div className="navbar-user-group">
@@ -151,9 +277,9 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
               <div className={`avatar-circle ${isAdmin ? 'admin' : ''}`} aria-hidden="true">
                 {getInitials(user.name)}
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
-                <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>{user.name}</span>
-                <span className="m" style={{ fontSize: '0.7rem' }}>
+              <div className="user-pill-info">
+                <span className="user-pill-name">{user.name}</span>
+                <span className="m user-pill-role">
                   @{user.username} · {isAdmin ? 'Admin' : user.roleNames?.[0] || 'Operador'}
                 </span>
               </div>
@@ -173,11 +299,12 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
               type="button"
               className="sec"
               onClick={logout}
+              aria-label="Cerrar sesión"
               title="Cerrar sesión"
-              style={{ fontSize: '0.85rem', padding: '0.45rem 0.75rem' }}
+              style={{ fontSize: '0.85rem', padding: '0.45rem 0.7rem' }}
             >
               <IconLogout />
-              <span>Salir</span>
+              <span className="logout-label">Salir</span>
             </button>
           </div>
         )}

@@ -3,6 +3,8 @@ import type { InventoryItem, InventoryCategory, StockStatus } from '../types/ind
 import { useAuth } from '../context/AuthContext.js';
 import { api } from '../services/api.js';
 import { ConfirmModal } from './ConfirmModal.js';
+import { Pagination } from './Pagination.js';
+import { PastryLoading } from './PastryLoading.js';
 import {
   IconPlus,
   IconMinus,
@@ -48,7 +50,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
-  const [groupBy, setGroupBy] = useState<'category' | 'status'>('category');
+  const [groupBy, setGroupBy] = useState<'category' | 'status' | 'all'>('category');
+  const [groupPages, setGroupPages] = useState<Record<string, number>>({});
+  const [pageSize, setPageSize] = useState(10);
 
   const [itemToDelete, setItemToDelete] = useState<InventoryItem | null>(null);
 
@@ -101,7 +105,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   }, [items, query, statusFilter]);
 
   const groupedData = useMemo(() => {
-    if (groupBy === 'category') {
+    if (groupBy === 'all') {
+      return filteredItems.length > 0
+        ? [{ key: 'all', title: 'Todos los insumos', items: filteredItems }]
+        : [];
+    } else if (groupBy === 'category') {
       return CATEGORIES.map(cat => ({
         key: cat,
         title: cat,
@@ -219,10 +227,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             Agrupar por
             <select
               value={groupBy}
-              onChange={e => setGroupBy(e.target.value as 'category' | 'status')}
+              onChange={e => {
+                setGroupBy(e.target.value as 'category' | 'status' | 'all');
+                setGroupPages({});
+              }}
             >
               <option value="category">Categoría</option>
               <option value="status">Estado de stock</option>
+              <option value="all">Lista completa paginada</option>
             </select>
           </label>
         </div>
@@ -236,9 +248,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       )}
 
       {loading ? (
-        <div className="empty-state">
-          <p style={{ margin: 0 }}>Cargando inventario del taller...</p>
-        </div>
+        <PastryLoading
+          message="Cargando inventario del taller..."
+          subtitle="Revisando existencias y alertas de reposición"
+        />
       ) : groupedData.length === 0 ? (
         <div className="empty-state">
           <p style={{ margin: '0 0 0.5rem', fontWeight: 600, color: 'var(--fg)' }}>
@@ -262,7 +275,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           )}
         </div>
       ) : (
-        groupedData.map(group => (
+        groupedData.map(group => {
+          const totalGroupPages = Math.max(1, Math.ceil(group.items.length / pageSize));
+          const currentPage = Math.min(groupPages[group.key] || 1, totalGroupPages);
+          const startIdx = (currentPage - 1) * pageSize;
+          const visibleItems = group.items.slice(startIdx, startIdx + pageSize);
+
+          return (
           <section key={group.key} style={{ marginBottom: '1.75rem' }}>
             <div className="section-title">
               <h3>
@@ -274,31 +293,46 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </div>
 
             <div className="wrap" tabIndex={0} role="region" aria-label={`Tabla de ${group.title}`}>
-              <table>
+              <table
+                style={
+                  (groupBy === 'status' || groupBy === 'all'
+                    ? {
+                        '--label-2': "'Categoría'",
+                        '--label-3': "'Existencia'",
+                        '--label-4': "'Estado'",
+                        '--label-5': "'Acciones'"
+                      }
+                    : {
+                        '--label-2': "'Existencia'",
+                        '--label-3': "'Estado'",
+                        '--label-4': "'Acciones'"
+                      }) as unknown as React.CSSProperties
+                }
+              >
                 <thead>
                   <tr>
                     <th>Insumo</th>
-                    {groupBy === 'status' && <th>Categoría</th>}
+                    {(groupBy === 'status' || groupBy === 'all') && <th>Categoría</th>}
                     <th className="n">Existencia</th>
                     <th>Estado</th>
                     <th className="a">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {group.items.map(item => {
+                  {visibleItems.map(item => {
                     const maxRef = item.maxThreshold > 0 ? item.maxThreshold : Math.max(item.quantity, 100);
                     const pct = Math.min(100, Math.max(6, Math.round((item.quantity / maxRef) * 100)));
 
                     return (
                       <tr key={item.id}>
-                        <td>
+                        <th scope="row">
                           <div style={{ fontWeight: 600, color: 'var(--fg)' }}>{item.name}</div>
                           <div className="m" style={{ fontSize: '0.775rem' }}>
                             Umbrales: mín {item.minThreshold.toLocaleString('es-BO')} · ópt {item.maxThreshold.toLocaleString('es-BO')} {item.unit}
                           </div>
-                        </td>
+                        </th>
 
-                        {groupBy === 'status' && (
+                        {(groupBy === 'status' || groupBy === 'all') && (
                           <td>
                             <span className="chip" style={{ fontSize: '0.75rem', padding: '0.15rem 0.6rem' }}>
                               {item.category}
@@ -384,8 +418,25 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </tbody>
               </table>
             </div>
+
+            {group.items.length > pageSize && (
+              <Pagination
+                page={currentPage}
+                totalPages={totalGroupPages}
+                totalItems={group.items.length}
+                pageSize={pageSize}
+                itemLabel="insumos"
+                onPageChange={next => setGroupPages(prev => ({ ...prev, [group.key]: next }))}
+                onPageSizeChange={nextSize => {
+                  setPageSize(nextSize);
+                  setGroupPages({});
+                }}
+                pageSizeOptions={[10, 20, 50]}
+              />
+            )}
           </section>
-        ))
+          );
+        })
       )}
 
       <p className="m" style={{ marginTop: '1.5rem', fontSize: '0.8125rem' }}>

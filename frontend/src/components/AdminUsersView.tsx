@@ -6,6 +6,8 @@ import { useAuth } from '../context/AuthContext.js';
 import { UserModal } from './UserModal.js';
 import { RoleModal } from './RoleModal.js';
 import { ConfirmModal } from './ConfirmModal.js';
+import { Pagination } from './Pagination.js';
+import { PastryLoading } from './PastryLoading.js';
 import {
   IconAdmin,
   IconAlert,
@@ -38,6 +40,8 @@ export const AdminUsersView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [userPage, setUserPage] = useState(1);
+  const [userPageSize, setUserPageSize] = useState(10);
 
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserDetail | null>(null);
@@ -141,14 +145,22 @@ export const AdminUsersView: React.FC = () => {
     );
   }, [users, search]);
 
+  const userTotalPages = Math.max(1, Math.ceil(filteredUsers.length / userPageSize));
+  const safeUserPage = Math.min(userPage, userTotalPages);
+  const paginatedUsers = useMemo(() => {
+    const start = (safeUserPage - 1) * userPageSize;
+    return filteredUsers.slice(start, start + userPageSize);
+  }, [filteredUsers, safeUserPage, userPageSize]);
+
   const adminCount = users.filter(u => u.role === 'admin').length;
   const operatorCount = users.filter(u => u.role === 'user').length;
 
   if (loading && users.length === 0 && roles.length === 0) {
     return (
-      <div className="empty-state">
-        <p style={{ margin: 0 }}>Cargando panel de control y sistema RBAC...</p>
-      </div>
+      <PastryLoading
+        message="Cargando panel de control RBAC..."
+        subtitle="Obteniendo cuentas del equipo, roles y permisos"
+      />
     );
   }
 
@@ -268,7 +280,15 @@ export const AdminUsersView: React.FC = () => {
           </search>
 
           <div className="wrap" tabIndex={0} role="region" aria-label="Lista de usuarios">
-            <table>
+            <table
+              style={
+                {
+                  '--label-2': "'Roles'",
+                  '--label-3': "'Permisos'",
+                  '--label-4': "'Acciones'"
+                } as unknown as React.CSSProperties
+              }
+            >
               <thead>
                 <tr>
                   <th>Usuario</th>
@@ -279,7 +299,7 @@ export const AdminUsersView: React.FC = () => {
               </thead>
               <tbody>
                 {filteredUsers.length === 0 ? (
-                  <tr>
+                  <tr className="empty-row">
                     <td colSpan={4} style={{ textAlign: 'center', padding: '2rem' }}>
                       <p className="m" style={{ margin: 0 }}>
                         {search ? 'No se encontraron usuarios.' : 'No hay usuarios registrados.'}
@@ -287,13 +307,13 @@ export const AdminUsersView: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredUsers.map(u => {
+                  paginatedUsers.map(u => {
                     const isCurrent = u.id === currentUser?.id;
                     const isAdmin = u.role === 'admin';
 
                     return (
                       <tr key={u.id}>
-                        <td>
+                        <th scope="row">
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
                             <div className={`avatar-circle ${isAdmin ? 'admin' : ''}`} aria-hidden="true">
                               {getInitials(u.name)}
@@ -327,7 +347,7 @@ export const AdminUsersView: React.FC = () => {
                               </div>
                             </div>
                           </div>
-                        </td>
+                        </th>
 
                         <td>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem' }}>
@@ -353,7 +373,7 @@ export const AdminUsersView: React.FC = () => {
                           </div>
                         </td>
 
-                        <td style={{ maxWidth: '340px' }}>
+                        <td className="perms-col">
                           {isAdmin ? (
                             <span className="m" style={{ fontSize: '0.825rem' }}>
                               ✨ Acceso total (todos los módulos)
@@ -422,6 +442,22 @@ export const AdminUsersView: React.FC = () => {
               </tbody>
             </table>
           </div>
+
+          {filteredUsers.length > 10 && (
+            <Pagination
+              page={safeUserPage}
+              totalPages={userTotalPages}
+              totalItems={filteredUsers.length}
+              pageSize={userPageSize}
+              itemLabel="usuarios"
+              onPageChange={setUserPage}
+              onPageSizeChange={nextSize => {
+                setUserPageSize(nextSize);
+                setUserPage(1);
+              }}
+              pageSizeOptions={[10, 20, 50]}
+            />
+          )}
         </>
       )}
 

@@ -9,12 +9,22 @@ import { DailyOrderView } from './components/DailyOrderView.js';
 import { AdminUsersView } from './components/AdminUsersView.js';
 import { ItemModal } from './components/ItemModal.js';
 import { StockModal } from './components/StockModal.js';
+import { PastryLoading } from './components/PastryLoading.js';
+import { IconAdmin, IconClose } from './components/Icons.js';
 import type { InventoryItem, StockAdjustmentPayload } from './types/index.js';
 import type { ItemFormData } from './validators/schemas.js';
 import { api } from './services/api.js';
 
 function MainApp() {
-  const { isAuthenticated, isAdmin, hasPermission, user } = useAuth();
+  const {
+    authLoading,
+    isAuthenticated,
+    isAdmin,
+    hasPermission,
+    user,
+    permissionNotice,
+    dismissPermissionNotice
+  } = useAuth();
   const [activeTab, setActiveTab] = useState<ActiveTab>('inv');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
@@ -26,26 +36,48 @@ function MainApp() {
   const [stockModalItem, setStockModalItem] = useState<InventoryItem | null>(null);
   const [stockModalType, setStockModalType] = useState<'in' | 'out'>('in');
 
-  // Ajustar la pestaña por defecto si el usuario no tiene permiso sobre 'inv'
-  useEffect(() => {
-    if (isAuthenticated) {
-      if (activeTab === 'inv' && !hasPermission('inventory:view')) {
-        if (hasPermission('products:view')) {
-          setActiveTab('prod');
-        } else if (hasPermission('orders:view')) {
-          setActiveTab('ord');
-        } else if (isAdmin) {
-          setActiveTab('admin');
-        }
-      }
-    }
-  }, [isAuthenticated, user, activeTab, hasPermission, isAdmin]);
+  const canViewInventory = hasPermission('inventory:view');
+  const canViewProducts = hasPermission('products:view');
+  const canViewOrders = hasPermission('orders:view');
+
+  const canViewTab = (tab: ActiveTab): boolean => {
+    if (tab === 'inv') return canViewInventory;
+    if (tab === 'prod') return canViewProducts;
+    if (tab === 'ord') return canViewOrders;
+    if (tab === 'admin') return isAdmin;
+    return false;
+  };
+
+  const firstAllowedTab: ActiveTab | null = canViewInventory
+    ? 'inv'
+    : canViewProducts
+    ? 'prod'
+    : canViewOrders
+    ? 'ord'
+    : isAdmin
+    ? 'admin'
+    : null;
+
+  const currentTab = canViewTab(activeTab) ? activeTab : firstAllowedTab;
 
   useEffect(() => {
-    if (isAuthenticated && hasPermission('inventory:view')) {
+    if (isAuthenticated && canViewInventory) {
       api.items.getAll().then(setInventoryItems).catch(console.error);
     }
-  }, [isAuthenticated, refreshTrigger, hasPermission]);
+  }, [isAuthenticated, refreshTrigger, canViewInventory]);
+
+  if (authLoading) {
+    return (
+      <div className="login-container">
+        <div style={{ inlineSize: '100%', maxInlineSize: '430px' }}>
+          <PastryLoading
+            message="Verificando sesión del taller..."
+            subtitle="Preparando tu espacio de trabajo"
+          />
+        </div>
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
     return <LoginView />;
@@ -57,7 +89,6 @@ function MainApp() {
 
   const canManageInventory = hasPermission('inventory:manage');
 
-  // Handlers para Insumos
   const handleOpenNewItem = () => {
     if (!canManageInventory) return;
     setEditingItem(null);
@@ -79,7 +110,6 @@ function MainApp() {
     setRefreshTrigger(prev => prev + 1);
   };
 
-  // Handlers para Stock
   const handleOpenStockAdjust = (item: InventoryItem, type: 'in' | 'out') => {
     setStockModalItem(item);
     setStockModalType(type);
@@ -97,32 +127,58 @@ function MainApp() {
 
   return (
     <div className="app-shell">
-      <Navbar activeTab={activeTab} onSelectTab={setActiveTab} />
+      <Navbar activeTab={currentTab ?? 'inv'} onSelectTab={setActiveTab} />
 
       <main className="main-content">
-        {activeTab === 'inv' && hasPermission('inventory:view') && (
-          <InventoryView
-            onNewItem={handleOpenNewItem}
-            onEditItem={handleOpenEditItem}
-            onAdjustStock={handleOpenStockAdjust}
-            refreshTrigger={refreshTrigger}
-          />
+        {permissionNotice && (
+          <div className="info-banner" role="status" style={{ marginBottom: '1rem', alignItems: 'center' }}>
+            <IconAdmin size={17} />
+            <span style={{ flex: 1, fontWeight: 500 }}>{permissionNotice}</span>
+            <button
+              type="button"
+              className="sec icon-only"
+              style={{ border: 'none', background: 'transparent', minBlockSize: '24px', padding: '0.15rem' }}
+              onClick={dismissPermissionNotice}
+              aria-label="Cerrar aviso de permisos"
+            >
+              <IconClose size={14} />
+            </button>
+          </div>
         )}
 
-        {activeTab === 'prod' && hasPermission('products:view') && (
-          <ProductsView inventoryItems={inventoryItems} />
-        )}
+        {currentTab === null ? (
+          <div className="empty-state">
+            <h3>Sin módulos habilitados</h3>
+            <p className="m" style={{ marginTop: '0.45rem' }}>
+              Tu cuenta no tiene permisos de visualización asignados en este momento. Solicita acceso al Administrador.
+            </p>
+          </div>
+        ) : (
+          <>
+            {currentTab === 'inv' && canViewInventory && (
+              <InventoryView
+                onNewItem={handleOpenNewItem}
+                onEditItem={handleOpenEditItem}
+                onAdjustStock={handleOpenStockAdjust}
+                refreshTrigger={refreshTrigger}
+              />
+            )}
 
-        {activeTab === 'ord' && hasPermission('orders:view') && (
-          <DailyOrderView onOrderProcessed={handleOrderProcessed} />
-        )}
+            {currentTab === 'prod' && canViewProducts && (
+              <ProductsView inventoryItems={inventoryItems} />
+            )}
 
-        {activeTab === 'admin' && isAdmin && (
-          <AdminUsersView />
+            {currentTab === 'ord' && canViewOrders && (
+              <DailyOrderView onOrderProcessed={handleOrderProcessed} />
+            )}
+
+            {currentTab === 'admin' && isAdmin && (
+              <AdminUsersView />
+            )}
+          </>
         )}
       </main>
 
-      {/* Modal de Crear / Editar Ítem */}
       {isItemModalOpen && canManageInventory && (
         <ItemModal
           item={editingItem}
@@ -131,7 +187,6 @@ function MainApp() {
         />
       )}
 
-      {/* Modal de Compra / Retiro */}
       {stockModalItem && (
         <StockModal
           item={stockModalItem}

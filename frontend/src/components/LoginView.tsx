@@ -2,6 +2,7 @@ import React, { useState, useId } from 'react';
 import { useAuth } from '../context/AuthContext.js';
 import { loginSchema } from '../validators/schemas.js';
 import { IconAlert, IconEye, IconEyeOff } from './Icons.js';
+import { PastryLoading } from './PastryLoading.js';
 
 export const LoginView: React.FC = () => {
   const { login } = useAuth();
@@ -80,7 +81,7 @@ export const LoginView: React.FC = () => {
                 setIdentifier(e.target.value);
                 if (errors.identifier) setErrors(prev => ({ ...prev, identifier: '' }));
               }}
-              placeholder="admin@celiciosa.com o admin"
+              placeholder="Ingresa tu correo o usuario"
               autoComplete="username"
               autoCorrect="off"
               autoCapitalize="none"
@@ -139,7 +140,7 @@ export const LoginView: React.FC = () => {
             style={{ width: '100%', padding: '0.68rem', fontSize: '0.95rem' }}
             disabled={loading}
           >
-            {loading ? 'Iniciando sesión...' : 'Ingresar al sistema'}
+            {loading ? <PastryLoading variant="inline" message="Iniciando sesión..." /> : 'Ingresar al sistema'}
           </button>
         </form>
       </div>
