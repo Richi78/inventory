@@ -3,6 +3,15 @@ import type { InventoryItem, InventoryCategory, StockStatus } from '../types/ind
 import { useAuth } from '../context/AuthContext.js';
 import { api } from '../services/api.js';
 import { ConfirmModal } from './ConfirmModal.js';
+import {
+  IconPlus,
+  IconMinus,
+  IconEdit,
+  IconTrash,
+  IconSearch,
+  IconAlert,
+  IconClose
+} from './Icons.js';
 
 interface InventoryViewProps {
   onNewItem: () => void;
@@ -16,6 +25,12 @@ const STATUS_LABELS: Record<StockStatus, string> = {
   urgente: 'Urgente',
   suficiente: 'Suficiente',
   abastecido: 'Abastecido'
+};
+
+const STATUS_METER_COLORS: Record<StockStatus, string> = {
+  urgente: 'var(--rf)',
+  suficiente: 'var(--af)',
+  abastecido: 'var(--ac)'
 };
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
@@ -35,7 +50,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [groupBy, setGroupBy] = useState<'category' | 'status'>('category');
 
-  // Modal de confirmación para eliminar ítem
   const [itemToDelete, setItemToDelete] = useState<InventoryItem | null>(null);
 
   const fetchItems = async () => {
@@ -61,7 +75,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     fetchItems();
   };
 
-  // Contadores por estado
   const statusCounts = useMemo(() => {
     const counts: Record<StockStatus, number> = {
       urgente: 0,
@@ -76,18 +89,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return counts;
   }, [items]);
 
-  // Filtrado
   const filteredItems = useMemo(() => {
     return items.filter(item => {
       const matchesSearch = query
-        ? item.name.toLowerCase().includes(query.toLowerCase().trim())
+        ? item.name.toLowerCase().includes(query.toLowerCase().trim()) ||
+          item.category.toLowerCase().includes(query.toLowerCase().trim())
         : true;
       const matchesStatus = statusFilter ? item.status === statusFilter : true;
       return matchesSearch && matchesStatus;
     });
   }, [items, query, statusFilter]);
 
-  // Agrupamiento
   const groupedData = useMemo(() => {
     if (groupBy === 'category') {
       return CATEGORIES.map(cat => ({
@@ -107,175 +119,282 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   return (
     <div>
-      {/* Barra de Controles Superiores */}
-      <div className="bar">
-        {/* Permiso de gestión: Crear insumos */}
+      {/* Cabecera de la vista */}
+      <div className="page-header">
+        <div>
+          <h1>Inventario del Taller</h1>
+          <p className="page-header-subtitle">
+            Control de insumos, existencias en tiempo real y alertas de reposición.
+          </p>
+        </div>
+
         {canManage && (
-          <button className="pri" onClick={onNewItem}>
-            + Nuevo ítem
+          <button type="button" className="pri" onClick={onNewItem}>
+            <IconPlus />
+            <span>Nuevo insumo</span>
           </button>
         )}
-
-        <input
-          type="text"
-          placeholder="Buscar ítem…"
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          style={{ minWidth: '220px' }}
-        />
-
-        <span className="sp" />
-
-        <label className="m" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-          Agrupar por
-          <select
-            value={groupBy}
-            onChange={e => setGroupBy(e.target.value as 'category' | 'status')}
-          >
-            <option value="category">Categoría</option>
-            <option value="status">Estado</option>
-          </select>
-        </label>
       </div>
 
-      {/* Chips de Filtro de Estado */}
-      <div className="bar">
+      {/* KPIs interactivos que filtran el inventario */}
+      <div className="stats-grid" role="group" aria-label="Resumen de estado de inventario">
         <button
-          className={`chip ${statusFilter === '' ? 'on' : ''}`}
+          type="button"
+          className={`kpi-card ${statusFilter === '' ? 'active' : ''}`}
           onClick={() => setStatusFilter('')}
+          aria-pressed={statusFilter === ''}
         >
-          Todos ({items.length})
+          <span className="kpi-label">Total de insumos</span>
+          <span className="kpi-value">{items.length}</span>
+          <span className="m" style={{ fontSize: '0.78rem' }}>Todos los registros activos</span>
         </button>
 
         <button
-          className={`chip b u ${statusFilter === 'urgente' ? 'on' : ''}`}
-          onClick={() => setStatusFilter('urgente')}
+          type="button"
+          className={`kpi-card ${statusFilter === 'urgente' ? 'active' : ''}`}
+          onClick={() => setStatusFilter(statusFilter === 'urgente' ? '' : 'urgente')}
+          aria-pressed={statusFilter === 'urgente'}
         >
-          Urgente ({statusCounts.urgente})
+          <span className="kpi-label" style={{ color: 'var(--rf)' }}>Stock Urgente</span>
+          <span className="kpi-value" style={{ color: 'var(--rf)' }}>{statusCounts.urgente}</span>
+          <span className="m" style={{ fontSize: '0.78rem' }}>≤ umbral mínimo</span>
         </button>
 
         <button
-          className={`chip b s ${statusFilter === 'suficiente' ? 'on' : ''}`}
-          onClick={() => setStatusFilter('suficiente')}
+          type="button"
+          className={`kpi-card ${statusFilter === 'suficiente' ? 'active' : ''}`}
+          onClick={() => setStatusFilter(statusFilter === 'suficiente' ? '' : 'suficiente')}
+          aria-pressed={statusFilter === 'suficiente'}
         >
-          Suficiente ({statusCounts.suficiente})
+          <span className="kpi-label" style={{ color: 'var(--af)' }}>Stock Suficiente</span>
+          <span className="kpi-value" style={{ color: 'var(--af)' }}>{statusCounts.suficiente}</span>
+          <span className="m" style={{ fontSize: '0.78rem' }}>Nivel operativo normal</span>
         </button>
 
         <button
-          className={`chip b a ${statusFilter === 'abastecido' ? 'on' : ''}`}
-          onClick={() => setStatusFilter('abastecido')}
+          type="button"
+          className={`kpi-card ${statusFilter === 'abastecido' ? 'active' : ''}`}
+          onClick={() => setStatusFilter(statusFilter === 'abastecido' ? '' : 'abastecido')}
+          aria-pressed={statusFilter === 'abastecido'}
         >
-          Abastecido ({statusCounts.abastecido})
+          <span className="kpi-label" style={{ color: 'var(--gf)' }}>Abastecido</span>
+          <span className="kpi-value" style={{ color: 'var(--gf)' }}>{statusCounts.abastecido}</span>
+          <span className="m" style={{ fontSize: '0.78rem' }}>≥ umbral óptimo</span>
         </button>
       </div>
 
-      {/* Mensaje de error si falla */}
-      {error && <div className="general-error">{error}</div>}
+      {/* Barra de búsqueda y agrupación */}
+      <search>
+        <div className="bar">
+          <div className="search-field">
+            <span className="search-field-icon">
+              <IconSearch />
+            </span>
+            <input
+              type="search"
+              aria-label="Buscar insumo o categoría"
+              placeholder="Buscar insumo o categoría…"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+            />
+            {query && (
+              <button
+                type="button"
+                className="password-toggle-btn"
+                onClick={() => setQuery('')}
+                aria-label="Limpiar búsqueda"
+                title="Limpiar búsqueda"
+              >
+                <IconClose size={14} />
+              </button>
+            )}
+          </div>
 
-      {/* Tabla con los grupos */}
+          <span className="sp" />
+
+          <label
+            className="m"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', fontWeight: 500 }}
+          >
+            Agrupar por
+            <select
+              value={groupBy}
+              onChange={e => setGroupBy(e.target.value as 'category' | 'status')}
+            >
+              <option value="category">Categoría</option>
+              <option value="status">Estado de stock</option>
+            </select>
+          </label>
+        </div>
+      </search>
+
+      {error && (
+        <div className="general-error" role="alert">
+          <IconAlert />
+          <span>{error}</span>
+        </div>
+      )}
+
       {loading ? (
-        <p className="m">Cargando inventario...</p>
+        <div className="empty-state">
+          <p style={{ margin: 0 }}>Cargando inventario del taller...</p>
+        </div>
       ) : groupedData.length === 0 ? (
-        <p className="m">No se encontraron ítems para los filtros seleccionados.</p>
+        <div className="empty-state">
+          <p style={{ margin: '0 0 0.5rem', fontWeight: 600, color: 'var(--fg)' }}>
+            No se encontraron insumos
+          </p>
+          <p className="m" style={{ margin: 0, fontSize: '0.875rem' }}>
+            Prueba ajustando tu búsqueda o quitando el filtro de estado activo.
+          </p>
+          {(query || statusFilter) && (
+            <button
+              type="button"
+              className="sec"
+              style={{ marginTop: '0.85rem' }}
+              onClick={() => {
+                setQuery('');
+                setStatusFilter('');
+              }}
+            >
+              Limpiar filtros
+            </button>
+          )}
+        </div>
       ) : (
         groupedData.map(group => (
-          <div key={group.key} style={{ marginBottom: '20px' }}>
-            <h3>
-              {group.title} <small>({group.items.length})</small>
-            </h3>
+          <section key={group.key} style={{ marginBottom: '1.75rem' }}>
+            <div className="section-title">
+              <h3>
+                {group.title}
+                <span className="chip" style={{ fontSize: '0.75rem', padding: '0.15rem 0.55rem' }}>
+                  {group.items.length}
+                </span>
+              </h3>
+            </div>
 
-            <div className="wrap">
+            <div className="wrap" tabIndex={0} role="region" aria-label={`Tabla de ${group.title}`}>
               <table>
                 <thead>
                   <tr>
                     <th>Insumo</th>
                     {groupBy === 'status' && <th>Categoría</th>}
-                    <th className="n">Cantidad</th>
+                    <th className="n">Existencia</th>
                     <th>Estado</th>
                     <th className="a">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {group.items.map(item => (
-                    <tr key={item.id}>
-                      <td>
-                        <b>{item.name}</b>
-                        {groupBy === 'status' && <small style={{ display: 'block' }}>{item.category}</small>}
-                      </td>
+                  {group.items.map(item => {
+                    const maxRef = item.maxThreshold > 0 ? item.maxThreshold : Math.max(item.quantity, 100);
+                    const pct = Math.min(100, Math.max(6, Math.round((item.quantity / maxRef) * 100)));
 
-                      {groupBy === 'status' && <td>{item.category}</td>}
+                    return (
+                      <tr key={item.id}>
+                        <td>
+                          <div style={{ fontWeight: 600, color: 'var(--fg)' }}>{item.name}</div>
+                          <div className="m" style={{ fontSize: '0.775rem' }}>
+                            Umbrales: mín {item.minThreshold.toLocaleString('es-BO')} · ópt {item.maxThreshold.toLocaleString('es-BO')} {item.unit}
+                          </div>
+                        </td>
 
-                      <td className="n">
-                        <b>{item.quantity.toLocaleString('es-BO')}</b> {item.unit}
-                      </td>
-
-                      <td>
-                        <span className={`b ${item.status[0]}`}>
-                          {STATUS_LABELS[item.status]}
-                        </span>
-                      </td>
-
-                      <td className="a">
-                        {canAdjust && (
-                          <>
-                            <button
-                              type="button"
-                              className="sec"
-                              onClick={() => onAdjustStock(item, 'in')}
-                              title="Registrar compra o ingreso de stock"
-                            >
-                              + Compra
-                            </button>
-                            <button
-                              type="button"
-                              className="sec"
-                              onClick={() => onAdjustStock(item, 'out')}
-                              title="Registrar retiro o consumo de stock"
-                            >
-                              − Retiro
-                            </button>
-                          </>
+                        {groupBy === 'status' && (
+                          <td>
+                            <span className="chip" style={{ fontSize: '0.75rem', padding: '0.15rem 0.6rem' }}>
+                              {item.category}
+                            </span>
+                          </td>
                         )}
 
-                        {/* Permiso de gestión: Editar y Eliminar */}
-                        {canManage && (
-                          <>
-                            <button
-                              type="button"
-                              className="sec"
-                              onClick={() => onEditItem(item)}
-                              title="Editar propiedades del insumo"
-                            >
-                              ✎
-                            </button>
-                            <button
-                              type="button"
-                              className="danger"
-                              onClick={() => setItemToDelete(item)}
-                              title="Eliminar insumo"
-                            >
-                              ✕
-                            </button>
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                        <td className="n">
+                          <div>
+                            <b style={{ fontSize: '0.975rem' }}>{item.quantity.toLocaleString('es-BO')}</b>{' '}
+                            <span className="m" style={{ fontSize: '0.8125rem' }}>{item.unit}</span>
+                          </div>
+                          <div className="stock-meter" aria-hidden="true">
+                            <div
+                              className="stock-meter-fill"
+                              style={{
+                                width: `${item.quantity === 0 ? 0 : pct}%`,
+                                background: STATUS_METER_COLORS[item.status]
+                              }}
+                            />
+                          </div>
+                        </td>
+
+                        <td>
+                          <span className={`b ${item.status[0]}`}>
+                            <span className="status-dot" aria-hidden="true" />
+                            {STATUS_LABELS[item.status]}
+                          </span>
+                        </td>
+
+                        <td className="a">
+                          <div className="table-actions">
+                            {canAdjust && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="sec"
+                                  onClick={() => onAdjustStock(item, 'in')}
+                                  title="Registrar compra o ingreso de stock"
+                                >
+                                  <IconPlus size={14} />
+                                  <span>Compra</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sec"
+                                  onClick={() => onAdjustStock(item, 'out')}
+                                  title="Registrar retiro o consumo de stock"
+                                >
+                                  <IconMinus size={14} />
+                                  <span>Retiro</span>
+                                </button>
+                              </>
+                            )}
+
+                            {canManage && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="sec icon-only"
+                                  onClick={() => onEditItem(item)}
+                                  aria-label={`Editar ${item.name}`}
+                                  title="Editar propiedades del insumo"
+                                >
+                                  <IconEdit />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="danger icon-only"
+                                  onClick={() => setItemToDelete(item)}
+                                  aria-label={`Eliminar ${item.name}`}
+                                  title="Eliminar insumo"
+                                >
+                                  <IconTrash />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
-          </div>
+          </section>
         ))
       )}
 
-      <p className="m" style={{ marginTop: '24px', fontSize: '13px' }}>
-        Estado: <b>Urgente</b> ≤ umbral bajo · <b>Abastecido</b> ≥ umbral alto · <b>Suficiente</b> entre ambos.
+      <p className="m" style={{ marginTop: '1.5rem', fontSize: '0.8125rem' }}>
+        Referencia de estados: <b>Urgente</b> ≤ umbral mínimo · <b>Abastecido</b> ≥ umbral óptimo · <b>Suficiente</b> en rango operativo.
         {isAdmin
-          ? ' Como Administrador puedes editar los umbrales haciendo clic en ✎.'
-          : ' Tienes permisos de operador para registrar compras y retiros de insumos.'}
+          ? ' Como Administrador puedes ajustar los umbrales de cada insumo.'
+          : ' Puedes registrar ingresos y consumos operativos del taller.'}
       </p>
 
-      {/* Modal de confirmación para eliminar ítem (sin native alerts) */}
       {itemToDelete && (
         <ConfirmModal
           title="Eliminar insumo"

@@ -3,6 +3,7 @@ import type { InventoryItem, InventoryCategory } from '../types/index.js';
 import { itemFormSchema, type ItemFormData } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { NumericInput } from './NumericInput.js';
+import { IconAlert, IconClose } from './Icons.js';
 
 interface ItemModalProps {
   item?: InventoryItem | null;
@@ -48,7 +49,6 @@ export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) =
     setErrors({});
     setGeneralError(null);
 
-    // Validación con Zod
     const validation = itemFormSchema.safeParse(formData);
 
     if (!validation.success) {
@@ -77,9 +77,26 @@ export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) =
   return (
     <div className="modal-overlay" {...backdropProps}>
       <div className="box">
-        <h3>{isEditing ? `Editar: ${item?.name}` : 'Nuevo insumo para inventario'}</h3>
+        <div className="modal-header">
+          <h3>{isEditing ? `Editar: ${item?.name}` : 'Nuevo insumo de inventario'}</h3>
+          <button
+            type="button"
+            className="sec icon-only"
+            onClick={onClose}
+            disabled={saving}
+            aria-label="Cerrar"
+            style={{ border: 'none' }}
+          >
+            <IconClose />
+          </button>
+        </div>
 
-        {generalError && <div className="general-error">{generalError}</div>}
+        {generalError && (
+          <div className="general-error" role="alert">
+            <IconAlert />
+            <span>{generalError}</span>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit}>
           <label>
@@ -90,35 +107,38 @@ export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) =
               onChange={e => handleChange('name', e.target.value)}
               placeholder="Ej. Harina de arroz"
               style={{ borderColor: errors.name ? 'var(--rf)' : undefined }}
+              autoFocus
             />
             {errors.name && <span className="field-error">{errors.name}</span>}
           </label>
 
-          <label>
-            Categoría
-            <select
-              value={formData.category}
-              onChange={e => handleChange('category', e.target.value as InventoryCategory)}
-            >
-              {CATEGORIES.map(c => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.625rem' }}>
+            <label>
+              Categoría
+              <select
+                value={formData.category}
+                onChange={e => handleChange('category', e.target.value as InventoryCategory)}
+              >
+                {CATEGORIES.map(c => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-          <label>
-            Unidad de medida (ej. g, mL, u., m, paquete)
-            <input
-              type="text"
-              value={formData.unit}
-              onChange={e => handleChange('unit', e.target.value)}
-              placeholder="g, mL, u."
-              style={{ borderColor: errors.unit ? 'var(--rf)' : undefined }}
-            />
-            {errors.unit && <span className="field-error">{errors.unit}</span>}
-          </label>
+            <label>
+              Unidad (g, mL, u., m...)
+              <input
+                type="text"
+                value={formData.unit}
+                onChange={e => handleChange('unit', e.target.value)}
+                placeholder="g, mL, u."
+                style={{ borderColor: errors.unit ? 'var(--rf)' : undefined }}
+              />
+              {errors.unit && <span className="field-error">{errors.unit}</span>}
+            </label>
+          </div>
 
           <label>
             {isEditing ? 'Cantidad actual' : 'Cantidad inicial'}
@@ -131,9 +151,9 @@ export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) =
             {errors.quantity && <span className="field-error">{errors.quantity}</span>}
           </label>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.625rem' }}>
             <label>
-              Urgente si ≤
+              Umbral urgente (≤)
               <NumericInput
                 value={formData.minThreshold}
                 onChange={val => handleChange('minThreshold', val)}
@@ -144,7 +164,7 @@ export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) =
             </label>
 
             <label>
-              Abastecido si ≥
+              Umbral abastecido (≥)
               <NumericInput
                 value={formData.maxThreshold}
                 onChange={val => handleChange('maxThreshold', val)}

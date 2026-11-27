@@ -37,10 +37,12 @@ class AuthService {
       {
         id: user.id,
         email: user.email,
+        username: user.username,
         name: user.name,
+        mustChangePassword: Boolean(user.mustChangePassword),
         role: user.role,
-        roleId: user.roleId,
-        roleName: user.roleName,
+        roleIds: user.roleIds,
+        roleNames: user.roleNames,
         permissions: user.permissions
       },
       JWT_SECRET,
@@ -80,9 +82,9 @@ class AuthService {
       }));
     }
 
-    // Fallback en memoria
+    // Fallback memoria
     return Array.from(this.memoryRoles.values()).map(r => {
-      const userCount = Array.from(this.memoryUsers.values()).filter(u => u.roleId === r.id).length;
+      const userCount = Array.from(this.memoryUsers.values()).filter(u => u.roleIds.includes(r.id)).length;
       return {
         ...r,
         userCount
@@ -113,7 +115,7 @@ class AuthService {
 
     const r = this.memoryRoles.get(id);
     if (!r) return undefined;
-    const userCount = Array.from(this.memoryUsers.values()).filter(u => u.roleId === r.id).length;
+    const userCount = Array.from(this.memoryUsers.values()).filter(u => u.roleIds.includes(r.id)).length;
     return { ...r, userCount };
   }
 
@@ -182,7 +184,6 @@ class AuthService {
         throw new Error('Rol no encontrado');
       }
 
-      // Si es rol de sistema (ej. Administrador), no se le permite cambiar el nombre crítico
       if (existing.isSystem && existing.name === 'Administrador' && dto.name && dto.name !== 'Administrador') {
         throw new Error("No se puede cambiar el nombre del rol de sistema 'Administrador'");
       }
@@ -251,7 +252,7 @@ class AuthService {
 
       if (existing._count.users > 0) {
         throw new Error(
-          `No se puede eliminar el rol '${existing.name}' porque actualmente tiene ${existing._count.users} usuario(s) asignado(s). Reasigna los usuarios a otro rol primero.`
+          `No se puede eliminar el rol '${existing.name}' porque actualmente tiene ${existing._count.users} usuario(s) asignado(s). Remueve este rol de los usuarios antes de eliminarlo.`
         );
       }
 
@@ -265,7 +266,7 @@ class AuthService {
     if (r.isSystem) {
       throw new Error(`El rol '${r.name}' es protegido del sistema y no puede eliminarse.`);
     }
-    const userCount = Array.from(this.memoryUsers.values()).filter(u => u.roleId === id).length;
+    const userCount = Array.from(this.memoryUsers.values()).filter(u => u.roleIds.includes(id)).length;
     if (userCount > 0) {
       throw new Error(`No se puede eliminar el rol '${r.name}' porque tiene ${userCount} usuario(s) asignado(s).`);
     }
@@ -276,57 +277,87 @@ class AuthService {
   // ==========================================
   // GESTIÓN DE USUARIOS
   // ==========================================
+  private extractRoleIds(dto: { roleIds?: string[]; roleId?: string; role?: UserRole }): string[] {
+    if (dto.roleIds && dto.roleIds.length > 0) {
+      return dto.roleIds;
+    }
+    if (dto.roleId) {
+      return [dto.roleId];
+    }
+    if (dto.role === 'admin') {
+      return ['role-admin'];
+    }
+    return ['role-operator'];
+  }
+
   public async register(dto: RegisterDTO): Promise<{ user: UserPayload; token: string }> {
     const email = dto.email.toLowerCase().trim();
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const username = dto.username.trim().toLowerCase();
+    const rawPassword = dto.password && dto.password.trim() ? dto.password.trim() : username;
+    const passwordHash = await bcrypt.hash(rawPassword, 10);
+    const mustChangePassword = dto.mustChangePassword !== undefined ? dto.mustChangePassword : true;
     const prisma = getPrisma();
 
+    const targetRoleIds = this.extractRoleIds(dto);
+
     if (prisma) {
-      const existing = await prisma.user.findUnique({ where: { email } });
-      if (existing) {
+      const existingEmail = await prisma.user.findUnique({ where: { email } });
+      if (existingEmail) {
         throw new Error('El correo electrónico ya se encuentra registrado');
       }
 
-      // Resolver Rol asignado
-      let roleRecord: any = null;
-      if (dto.roleId) {
-        roleRecord = await prisma.role.findUnique({ where: { id: dto.roleId } });
-      } else if (dto.role === 'admin') {
-        roleRecord = await prisma.role.findUnique({ where: { name: 'Administrador' } });
-      } else {
-        roleRecord = await prisma.role.findUnique({ where: { name: 'Operador de Taller' } });
+      const existingUsername = await prisma.user.findUnique({ where: { username } });
+      if (existingUsername) {
+        throw new Error(`El nombre de usuario '${username}' ya se encuentra registrado`);
       }
 
-      const roleType: UserRole =
-        roleRecord?.name === 'Administrador' || dto.role === 'admin' ? 'admin' : 'user';
+      // Buscar todos los roles asignados
+      let roleRecords = await prisma.role.findMany({
+        where: { id: { in: targetRoleIds } }
+      });
 
-      const permissions =
-        roleType === 'admin'
-          ? [...ALL_ADMIN_PERMISSIONS]
-          : (roleRecord?.permissions || dto.permissions || [...DEFAULT_USER_PERMISSIONS]);
+      // Si no encontró por ID, intentar buscar por nombre
+      if (roleRecords.length === 0) {
+        const defaultRole = await prisma.role.findUnique({ where: { name: 'Operador de Taller' } });
+        if (defaultRole) roleRecords = [defaultRole];
+      }
+
+      const isUserAdmin =
+        dto.role === 'admin' || roleRecords.some(r => r.name === 'Administrador' || r.isSystem && r.name.toLowerCase().includes('admin'));
+
+      // Permisos acumulados de TODOS los roles asignados (Unión)
+      const accumulatedPermissions = isUserAdmin
+        ? [...ALL_ADMIN_PERMISSIONS]
+        : Array.from(new Set(roleRecords.flatMap(r => r.permissions || [])));
 
       const created = await prisma.user.create({
         data: {
           name: dto.name.trim(),
           email,
+          username,
           passwordHash,
-          role: roleType,
-          roleId: roleRecord?.id || null,
-          permissions
+          mustChangePassword,
+          role: isUserAdmin ? 'admin' : 'user',
+          permissions: accumulatedPermissions,
+          roles: {
+            connect: roleRecords.map(r => ({ id: r.id }))
+          }
         },
         include: {
-          roleRef: true
+          roles: true
         }
       });
 
       const userPayload: UserPayload = {
         id: created.id,
         email: created.email,
+        username: created.username,
         name: created.name,
+        mustChangePassword: created.mustChangePassword,
         role: created.role as UserRole,
-        roleId: created.roleId,
-        roleName: created.roleRef?.name || (created.role === 'admin' ? 'Administrador' : 'Operador'),
-        permissions: roleType === 'admin' ? [...ALL_ADMIN_PERMISSIONS] : (created.roleRef?.permissions || created.permissions)
+        roleIds: created.roles.map(r => r.id),
+        roleNames: created.roles.map(r => r.name),
+        permissions: accumulatedPermissions
       };
 
       const token = this.generateToken(userPayload);
@@ -338,24 +369,30 @@ class AuthService {
       if (u.email.toLowerCase() === email) {
         throw new Error('El correo electrónico ya se encuentra registrado');
       }
+      if (u.username.toLowerCase() === username) {
+        throw new Error(`El nombre de usuario '${username}' ya se encuentra registrado`);
+      }
     }
 
     const id = `user-${Date.now()}`;
     const now = new Date().toISOString();
-    const roleId = dto.roleId || (dto.role === 'admin' ? 'role-admin' : 'role-operator');
-    const roleRecord = this.memoryRoles.get(roleId);
-    const roleType: UserRole = roleRecord?.name === 'Administrador' || dto.role === 'admin' ? 'admin' : 'user';
-    const permissions = roleType === 'admin' ? [...ALL_ADMIN_PERMISSIONS] : (roleRecord?.permissions || [...DEFAULT_USER_PERMISSIONS]);
+    const matchedRoles = targetRoleIds.map(rid => this.memoryRoles.get(rid)).filter(Boolean) as RoleDTO[];
+    const isUserAdmin = dto.role === 'admin' || matchedRoles.some(r => r.name === 'Administrador');
+    const accumulatedPermissions = isUserAdmin
+      ? [...ALL_ADMIN_PERMISSIONS]
+      : Array.from(new Set(matchedRoles.flatMap(r => r.permissions)));
 
     const newUser: User = {
       id,
       name: dto.name.trim(),
       email,
+      username,
       passwordHash,
-      role: roleType,
-      roleId,
-      roleName: roleRecord?.name,
-      permissions,
+      mustChangePassword,
+      role: isUserAdmin ? 'admin' : 'user',
+      roleIds: matchedRoles.map(r => r.id),
+      roleNames: matchedRoles.map(r => r.name),
+      permissions: accumulatedPermissions,
       createdAt: now,
       updatedAt: now
     };
@@ -365,10 +402,12 @@ class AuthService {
     const userPayload: UserPayload = {
       id: newUser.id,
       email: newUser.email,
+      username: newUser.username,
       name: newUser.name,
+      mustChangePassword: newUser.mustChangePassword,
       role: newUser.role,
-      roleId: newUser.roleId,
-      roleName: newUser.roleName,
+      roleIds: newUser.roleIds,
+      roleNames: newUser.roleNames,
       permissions: newUser.permissions
     };
 
@@ -377,13 +416,18 @@ class AuthService {
   }
 
   public async login(dto: LoginDTO): Promise<{ user: UserPayload; token: string }> {
-    const email = dto.email.toLowerCase().trim();
+    const identifier = (dto.identifier || dto.email || dto.username || '').toLowerCase().trim();
     const prisma = getPrisma();
 
     if (prisma) {
-      const user = await prisma.user.findUnique({
-        where: { email },
-        include: { roleRef: true }
+      const user = await prisma.user.findFirst({
+        where: {
+          OR: [
+            { email: identifier },
+            { username: identifier }
+          ]
+        },
+        include: { roles: true }
       });
 
       if (!user) {
@@ -395,19 +439,24 @@ class AuthService {
         throw new Error('Credenciales inválidas (contraseña incorrecta)');
       }
 
-      const isAdmin = user.role === 'admin' || user.roleRef?.name === 'Administrador';
-      const effectivePermissions = isAdmin
+      const isUserAdmin =
+        user.role === 'admin' || user.roles.some(r => r.name === 'Administrador');
+
+      // Permisos acumulados de todos sus roles asignados
+      const accumulatedPermissions = isUserAdmin
         ? [...ALL_ADMIN_PERMISSIONS]
-        : (user.roleRef?.permissions || user.permissions || [...DEFAULT_USER_PERMISSIONS]);
+        : Array.from(new Set(user.roles.flatMap(r => r.permissions || [])));
 
       const userPayload: UserPayload = {
         id: user.id,
         email: user.email,
+        username: user.username,
         name: user.name,
-        role: isAdmin ? 'admin' : 'user',
-        roleId: user.roleId,
-        roleName: user.roleRef?.name || (isAdmin ? 'Administrador' : 'Operador'),
-        permissions: effectivePermissions
+        mustChangePassword: Boolean(user.mustChangePassword),
+        role: isUserAdmin ? 'admin' : 'user',
+        roleIds: user.roles.map(r => r.id),
+        roleNames: user.roles.map(r => r.name),
+        permissions: accumulatedPermissions
       };
 
       const token = this.generateToken(userPayload);
@@ -416,7 +465,7 @@ class AuthService {
 
     // Fallback memoria
     const user = Array.from(this.memoryUsers.values()).find(
-      u => u.email.toLowerCase() === email
+      u => u.email.toLowerCase() === identifier || (u.username && u.username.toLowerCase() === identifier)
     );
 
     if (!user) {
@@ -428,20 +477,22 @@ class AuthService {
       throw new Error('Credenciales inválidas (contraseña incorrecta)');
     }
 
-    const roleRecord = user.roleId ? this.memoryRoles.get(user.roleId) : undefined;
-    const isAdmin = user.role === 'admin' || roleRecord?.name === 'Administrador';
-    const effectivePermissions = isAdmin
+    const matchedRoles = user.roleIds.map(rid => this.memoryRoles.get(rid)).filter(Boolean) as RoleDTO[];
+    const isUserAdmin = user.role === 'admin' || matchedRoles.some(r => r.name === 'Administrador');
+    const accumulatedPermissions = isUserAdmin
       ? [...ALL_ADMIN_PERMISSIONS]
-      : (roleRecord?.permissions || user.permissions || [...DEFAULT_USER_PERMISSIONS]);
+      : Array.from(new Set(matchedRoles.flatMap(r => r.permissions)));
 
     const userPayload: UserPayload = {
       id: user.id,
       email: user.email,
+      username: user.username,
       name: user.name,
-      role: isAdmin ? 'admin' : 'user',
-      roleId: user.roleId,
-      roleName: roleRecord?.name || user.roleName || (isAdmin ? 'Administrador' : 'Operador'),
-      permissions: effectivePermissions
+      mustChangePassword: Boolean(user.mustChangePassword),
+      role: isUserAdmin ? 'admin' : 'user',
+      roleIds: matchedRoles.map(r => r.id),
+      roleNames: matchedRoles.map(r => r.name),
+      permissions: accumulatedPermissions
     };
 
     const token = this.generateToken(userPayload);
@@ -454,35 +505,46 @@ class AuthService {
     if (prisma) {
       const user = await prisma.user.findUnique({
         where: { id },
-        include: { roleRef: true }
+        include: { roles: true }
       });
 
       if (!user) return undefined;
-      const isAdmin = user.role === 'admin' || user.roleRef?.name === 'Administrador';
+      const isUserAdmin = user.role === 'admin' || user.roles.some(r => r.name === 'Administrador');
+      const accumulatedPermissions = isUserAdmin
+        ? [...ALL_ADMIN_PERMISSIONS]
+        : Array.from(new Set(user.roles.flatMap(r => r.permissions || [])));
+
       return {
         id: user.id,
         email: user.email,
+        username: user.username,
         name: user.name,
-        role: isAdmin ? 'admin' : 'user',
-        roleId: user.roleId,
-        roleName: user.roleRef?.name || (isAdmin ? 'Administrador' : 'Operador'),
-        permissions: isAdmin ? [...ALL_ADMIN_PERMISSIONS] : (user.roleRef?.permissions || user.permissions || [])
+        mustChangePassword: Boolean(user.mustChangePassword),
+        role: isUserAdmin ? 'admin' : 'user',
+        roleIds: user.roles.map(r => r.id),
+        roleNames: user.roles.map(r => r.name),
+        permissions: accumulatedPermissions
       };
     }
 
     const user = this.memoryUsers.get(id);
     if (!user) return undefined;
-    const roleRecord = user.roleId ? this.memoryRoles.get(user.roleId) : undefined;
-    const isAdmin = user.role === 'admin' || roleRecord?.name === 'Administrador';
+    const matchedRoles = user.roleIds.map(rid => this.memoryRoles.get(rid)).filter(Boolean) as RoleDTO[];
+    const isUserAdmin = user.role === 'admin' || matchedRoles.some(r => r.name === 'Administrador');
+    const accumulatedPermissions = isUserAdmin
+      ? [...ALL_ADMIN_PERMISSIONS]
+      : Array.from(new Set(matchedRoles.flatMap(r => r.permissions)));
 
     return {
       id: user.id,
       email: user.email,
+      username: user.username,
       name: user.name,
-      role: isAdmin ? 'admin' : 'user',
-      roleId: user.roleId,
-      roleName: roleRecord?.name || user.roleName || (isAdmin ? 'Administrador' : 'Operador'),
-      permissions: isAdmin ? [...ALL_ADMIN_PERMISSIONS] : (roleRecord?.permissions || user.permissions || [])
+      mustChangePassword: Boolean(user.mustChangePassword),
+      role: isUserAdmin ? 'admin' : 'user',
+      roleIds: matchedRoles.map(r => r.id),
+      roleNames: matchedRoles.map(r => r.name),
+      permissions: accumulatedPermissions
     };
   }
 
@@ -493,19 +555,25 @@ class AuthService {
       const users = await prisma.user.findMany({
         orderBy: { createdAt: 'asc' },
         include: {
-          roleRef: true
+          roles: true
         }
       });
       return users.map(u => {
-        const isAdmin = u.role === 'admin' || u.roleRef?.name === 'Administrador';
+        const isUserAdmin = u.role === 'admin' || u.roles.some(r => r.name === 'Administrador');
+        const accumulatedPermissions = isUserAdmin
+          ? [...ALL_ADMIN_PERMISSIONS]
+          : Array.from(new Set(u.roles.flatMap(r => r.permissions || [])));
+
         return {
           id: u.id,
           email: u.email,
+          username: u.username,
           name: u.name,
-          role: isAdmin ? 'admin' : 'user',
-          roleId: u.roleId,
-          roleName: u.roleRef?.name || (isAdmin ? 'Administrador' : 'Operador'),
-          permissions: isAdmin ? [...ALL_ADMIN_PERMISSIONS] : (u.roleRef?.permissions || u.permissions || [...DEFAULT_USER_PERMISSIONS]),
+          mustChangePassword: Boolean(u.mustChangePassword),
+          role: isUserAdmin ? 'admin' : 'user',
+          roleIds: u.roles.map(r => r.id),
+          roleNames: u.roles.map(r => r.name),
+          permissions: accumulatedPermissions,
           createdAt: u.createdAt.toISOString(),
           updatedAt: u.updatedAt.toISOString()
         };
@@ -513,16 +581,22 @@ class AuthService {
     }
 
     return Array.from(this.memoryUsers.values()).map(u => {
-      const roleRecord = u.roleId ? this.memoryRoles.get(u.roleId) : undefined;
-      const isAdmin = u.role === 'admin' || roleRecord?.name === 'Administrador';
+      const matchedRoles = u.roleIds.map(rid => this.memoryRoles.get(rid)).filter(Boolean) as RoleDTO[];
+      const isUserAdmin = u.role === 'admin' || matchedRoles.some(r => r.name === 'Administrador');
+      const accumulatedPermissions = isUserAdmin
+        ? [...ALL_ADMIN_PERMISSIONS]
+        : Array.from(new Set(matchedRoles.flatMap(r => r.permissions)));
+
       return {
         id: u.id,
         email: u.email,
+        username: u.username,
         name: u.name,
-        role: isAdmin ? 'admin' : 'user',
-        roleId: u.roleId,
-        roleName: roleRecord?.name || u.roleName || (isAdmin ? 'Administrador' : 'Operador'),
-        permissions: isAdmin ? [...ALL_ADMIN_PERMISSIONS] : (roleRecord?.permissions || u.permissions || [...DEFAULT_USER_PERMISSIONS]),
+        mustChangePassword: Boolean(u.mustChangePassword),
+        role: isUserAdmin ? 'admin' : 'user',
+        roleIds: matchedRoles.map(r => r.id),
+        roleNames: matchedRoles.map(r => r.name),
+        permissions: accumulatedPermissions,
         createdAt: u.createdAt,
         updatedAt: u.updatedAt
       };
@@ -539,23 +613,30 @@ class AuthService {
     if (prisma) {
       const existingUser = await prisma.user.findUnique({
         where: { id },
-        include: { roleRef: true }
+        include: { roles: true }
       });
       if (!existingUser) throw new Error('Usuario no encontrado');
 
-      // Resolver nuevo rol si fue indicado
-      let targetRoleRecord: any = null;
-      if (dto.roleId) {
-        targetRoleRecord = await prisma.role.findUnique({ where: { id: dto.roleId } });
+      let targetRoleRecords: any[] = existingUser.roles;
+
+      if (dto.roleIds && dto.roleIds.length > 0) {
+        targetRoleRecords = await prisma.role.findMany({
+          where: { id: { in: dto.roleIds } }
+        });
+      } else if (dto.roleId) {
+        targetRoleRecords = await prisma.role.findMany({
+          where: { id: dto.roleId }
+        });
       }
 
-      // Validar si el admin intenta quitarse el rol de admin a sí mismo
+      // Validar si el usuario actual intenta removerse a sí mismo el rol de administrador
       if (id === currentUserId) {
-        if (dto.role && dto.role !== 'admin') {
-          throw new Error('No puedes quitarte el rol de administrador a ti mismo.');
-        }
-        if (targetRoleRecord && targetRoleRecord.name !== 'Administrador') {
-          throw new Error('No puedes cambiar tu propia cuenta a un rol que no sea Administrador.');
+        const willBeAdmin =
+          (dto.role ? dto.role === 'admin' : false) ||
+          targetRoleRecords.some(r => r.name === 'Administrador');
+
+        if (!willBeAdmin) {
+          throw new Error('No puedes remover el rol de Administrador de tu propia cuenta conectada.');
         }
       }
 
@@ -569,33 +650,57 @@ class AuthService {
         }
         dataToUpdate.email = newEmail;
       }
-      if (dto.password && dto.password.trim().length >= 6) {
+      if (dto.username !== undefined) {
+        const newUsername = dto.username && dto.username.trim() ? dto.username.trim().toLowerCase() : null;
+        if (newUsername) {
+          const conflict = await prisma.user.findUnique({ where: { username: newUsername } });
+          if (conflict && conflict.id !== id) {
+            throw new Error(`El nombre de usuario '${newUsername}' ya está en uso por otro usuario.`);
+          }
+          dataToUpdate.username = newUsername;
+        }
+      }
+      if (dto.mustChangePassword !== undefined) {
+        dataToUpdate.mustChangePassword = dto.mustChangePassword;
+      }
+      if (dto.password && dto.password.trim().length >= 3) {
         dataToUpdate.passwordHash = await bcrypt.hash(dto.password, 10);
       }
 
-      if (targetRoleRecord) {
-        dataToUpdate.roleId = targetRoleRecord.id;
-        dataToUpdate.role = targetRoleRecord.name === 'Administrador' ? 'admin' : 'user';
-        dataToUpdate.permissions = targetRoleRecord.permissions;
-      } else if (dto.role) {
-        dataToUpdate.role = dto.role;
+      if (dto.roleIds || dto.roleId) {
+        dataToUpdate.roles = {
+          set: targetRoleRecords.map(r => ({ id: r.id }))
+        };
       }
+
+      const isUserAdmin =
+        (dto.role ? dto.role === 'admin' : false) ||
+        targetRoleRecords.some(r => r.name === 'Administrador');
+
+      dataToUpdate.role = isUserAdmin ? 'admin' : 'user';
+
+      const accumulatedPermissions = isUserAdmin
+        ? [...ALL_ADMIN_PERMISSIONS]
+        : Array.from(new Set(targetRoleRecords.flatMap(r => r.permissions || [])));
+
+      dataToUpdate.permissions = accumulatedPermissions;
 
       const updated = await prisma.user.update({
         where: { id },
         data: dataToUpdate,
-        include: { roleRef: true }
+        include: { roles: true }
       });
 
-      const isAdmin = updated.role === 'admin' || updated.roleRef?.name === 'Administrador';
       return {
         id: updated.id,
         email: updated.email,
+        username: updated.username,
         name: updated.name,
-        role: isAdmin ? 'admin' : 'user',
-        roleId: updated.roleId,
-        roleName: updated.roleRef?.name || (isAdmin ? 'Administrador' : 'Operador'),
-        permissions: isAdmin ? [...ALL_ADMIN_PERMISSIONS] : (updated.roleRef?.permissions || updated.permissions)
+        mustChangePassword: Boolean(updated.mustChangePassword),
+        role: updated.role as UserRole,
+        roleIds: updated.roles.map(r => r.id),
+        roleNames: updated.roles.map(r => r.name),
+        permissions: accumulatedPermissions
       };
     }
 
@@ -603,35 +708,221 @@ class AuthService {
     const user = this.memoryUsers.get(id);
     if (!user) throw new Error('Usuario no encontrado');
 
-    let targetRoleRecord = dto.roleId ? this.memoryRoles.get(dto.roleId) : undefined;
-    if (id === currentUserId && targetRoleRecord && targetRoleRecord.name !== 'Administrador') {
-      throw new Error('No puedes cambiar tu propia cuenta a un rol que no sea Administrador.');
+    const targetRoleIds = dto.roleIds || (dto.roleId ? [dto.roleId] : user.roleIds);
+    const matchedRoles = targetRoleIds.map(rid => this.memoryRoles.get(rid)).filter(Boolean) as RoleDTO[];
+    const isUserAdmin = (dto.role ? dto.role === 'admin' : false) || matchedRoles.some(r => r.name === 'Administrador');
+
+    if (id === currentUserId && !isUserAdmin) {
+      throw new Error('No puedes remover el rol de Administrador de tu propia cuenta.');
     }
+
+    let finalUsername = user.username;
+    if (dto.username !== undefined) {
+      const uCandidate = dto.username && dto.username.trim() ? dto.username.trim().toLowerCase() : null;
+      if (uCandidate) {
+        for (const [uid, u] of this.memoryUsers.entries()) {
+          if (uid !== id && u.username && u.username.toLowerCase() === uCandidate) {
+            throw new Error(`El nombre de usuario '${uCandidate}' ya está en uso.`);
+          }
+        }
+        finalUsername = uCandidate;
+      }
+    }
+
+    const accumulatedPermissions = isUserAdmin
+      ? [...ALL_ADMIN_PERMISSIONS]
+      : Array.from(new Set(matchedRoles.flatMap(r => r.permissions)));
 
     const updatedUser: User = {
       ...user,
       name: dto.name ? dto.name.trim() : user.name,
       email: dto.email ? dto.email.toLowerCase().trim() : user.email,
-      role: targetRoleRecord ? (targetRoleRecord.name === 'Administrador' ? 'admin' : 'user') : (dto.role || user.role),
-      roleId: targetRoleRecord ? targetRoleRecord.id : user.roleId,
-      roleName: targetRoleRecord ? targetRoleRecord.name : user.roleName,
-      permissions: targetRoleRecord ? targetRoleRecord.permissions : user.permissions,
-      passwordHash: dto.password && dto.password.trim().length >= 6 ? await bcrypt.hash(dto.password, 10) : user.passwordHash,
+      username: finalUsername,
+      role: isUserAdmin ? 'admin' : 'user',
+      roleIds: matchedRoles.map(r => r.id),
+      roleNames: matchedRoles.map(r => r.name),
+      permissions: accumulatedPermissions,
+      mustChangePassword: dto.mustChangePassword !== undefined ? dto.mustChangePassword : user.mustChangePassword,
+      passwordHash: dto.password && dto.password.trim().length >= 3 ? await bcrypt.hash(dto.password, 10) : user.passwordHash,
       updatedAt: new Date().toISOString()
     };
 
     this.memoryUsers.set(id, updatedUser);
 
-    const isAdmin = updatedUser.role === 'admin';
     return {
       id: updatedUser.id,
       email: updatedUser.email,
+      username: updatedUser.username,
       name: updatedUser.name,
-      role: isAdmin ? 'admin' : 'user',
-      roleId: updatedUser.roleId,
-      roleName: updatedUser.roleName,
-      permissions: isAdmin ? [...ALL_ADMIN_PERMISSIONS] : updatedUser.permissions
+      mustChangePassword: Boolean(updatedUser.mustChangePassword),
+      role: updatedUser.role,
+      roleIds: updatedUser.roleIds,
+      roleNames: updatedUser.roleNames,
+      permissions: updatedUser.permissions
     };
+  }
+
+  public async resetPassword(id: string): Promise<UserPayload> {
+    const prisma = getPrisma();
+    if (prisma) {
+      const user = await prisma.user.findUnique({
+        where: { id },
+        include: { roles: true }
+      });
+      if (!user) throw new Error('Usuario no encontrado');
+
+      const newPasswordHash = await bcrypt.hash(user.username, 10);
+      const updated = await prisma.user.update({
+        where: { id },
+        data: {
+          passwordHash: newPasswordHash,
+          mustChangePassword: true
+        },
+        include: { roles: true }
+      });
+
+      const isUserAdmin = updated.role === 'admin' || updated.roles.some(r => r.name === 'Administrador');
+      const accumulatedPermissions = isUserAdmin
+        ? [...ALL_ADMIN_PERMISSIONS]
+        : Array.from(new Set(updated.roles.flatMap(r => r.permissions || [])));
+
+      return {
+        id: updated.id,
+        email: updated.email,
+        username: updated.username,
+        name: updated.name,
+        mustChangePassword: true,
+        role: updated.role as UserRole,
+        roleIds: updated.roles.map(r => r.id),
+        roleNames: updated.roles.map(r => r.name),
+        permissions: accumulatedPermissions
+      };
+    }
+
+    const user = this.memoryUsers.get(id);
+    if (!user) throw new Error('Usuario no encontrado');
+
+    user.passwordHash = await bcrypt.hash(user.username, 10);
+    user.mustChangePassword = true;
+    user.updatedAt = new Date().toISOString();
+    this.memoryUsers.set(id, user);
+
+    const matchedRoles = user.roleIds.map(rid => this.memoryRoles.get(rid)).filter(Boolean) as RoleDTO[];
+    const isUserAdmin = user.role === 'admin' || matchedRoles.some(r => r.name === 'Administrador');
+    const accumulatedPermissions = isUserAdmin
+      ? [...ALL_ADMIN_PERMISSIONS]
+      : Array.from(new Set(matchedRoles.flatMap(r => r.permissions)));
+
+    return {
+      id: user.id,
+      email: user.email,
+      username: user.username,
+      name: user.name,
+      mustChangePassword: true,
+      role: user.role,
+      roleIds: user.roleIds,
+      roleNames: user.roleNames,
+      permissions: user.permissions
+    };
+  }
+
+  public async changePassword(
+    userId: string,
+    newPassword: string
+  ): Promise<{ user: UserPayload; token: string }> {
+    const prisma = getPrisma();
+    if (prisma) {
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        include: { roles: true }
+      });
+      if (!user) throw new Error('Usuario no encontrado');
+
+      if (newPassword.toLowerCase() === user.username.toLowerCase()) {
+        throw new Error('La nueva contraseña no puede ser idéntica a tu nombre de usuario');
+      }
+
+      if (
+        newPassword.length < 8 ||
+        !/[A-Z]/.test(newPassword) ||
+        !/\d/.test(newPassword) ||
+        !/[^a-zA-Z0-9]/.test(newPassword)
+      ) {
+        throw new Error('La contraseña debe tener al menos 8 caracteres, incluir una mayúscula, un dígito y un carácter especial');
+      }
+
+      const passwordHash = await bcrypt.hash(newPassword, 10);
+      const updated = await prisma.user.update({
+        where: { id: userId },
+        data: {
+          passwordHash,
+          mustChangePassword: false
+        },
+        include: { roles: true }
+      });
+
+      const isUserAdmin = updated.role === 'admin' || updated.roles.some(r => r.name === 'Administrador');
+      const accumulatedPermissions = isUserAdmin
+        ? [...ALL_ADMIN_PERMISSIONS]
+        : Array.from(new Set(updated.roles.flatMap(r => r.permissions || [])));
+
+      const userPayload: UserPayload = {
+        id: updated.id,
+        email: updated.email,
+        username: updated.username,
+        name: updated.name,
+        mustChangePassword: false,
+        role: updated.role as UserRole,
+        roleIds: updated.roles.map(r => r.id),
+        roleNames: updated.roles.map(r => r.name),
+        permissions: accumulatedPermissions
+      };
+
+      const token = this.generateToken(userPayload);
+      return { user: userPayload, token };
+    }
+
+    const user = this.memoryUsers.get(userId);
+    if (!user) throw new Error('Usuario no encontrado');
+
+    if (newPassword.toLowerCase() === user.username.toLowerCase()) {
+      throw new Error('La nueva contraseña no puede ser idéntica a tu nombre de usuario');
+    }
+
+    if (
+      newPassword.length < 8 ||
+      !/[A-Z]/.test(newPassword) ||
+      !/\d/.test(newPassword) ||
+      !/[^a-zA-Z0-9]/.test(newPassword)
+    ) {
+      throw new Error('La contraseña debe tener al menos 8 caracteres, incluir una mayúscula, un dígito y un carácter especial');
+    }
+
+    user.passwordHash = await bcrypt.hash(newPassword, 10);
+    user.mustChangePassword = false;
+    user.updatedAt = new Date().toISOString();
+    this.memoryUsers.set(userId, user);
+
+    const matchedRoles = user.roleIds.map(rid => this.memoryRoles.get(rid)).filter(Boolean) as RoleDTO[];
+    const isUserAdmin = user.role === 'admin' || matchedRoles.some(r => r.name === 'Administrador');
+    const accumulatedPermissions = isUserAdmin
+      ? [...ALL_ADMIN_PERMISSIONS]
+      : Array.from(new Set(matchedRoles.flatMap(r => r.permissions)));
+
+    const userPayload: UserPayload = {
+      id: user.id,
+      email: user.email,
+      username: user.username,
+      name: user.name,
+      mustChangePassword: false,
+      role: user.role,
+      roleIds: user.roleIds,
+      roleNames: user.roleNames,
+      permissions: user.permissions
+    };
+
+    const token = this.generateToken(userPayload);
+    return { user: userPayload, token };
   }
 
   public async delete(id: string, currentUserId: string): Promise<void> {

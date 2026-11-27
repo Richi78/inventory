@@ -6,6 +6,7 @@ import {
   loginSchema,
   registerSchema,
   updateUserSchema,
+  changePasswordSchema,
   createRoleSchema,
   updateRoleSchema
 } from '../validators/auth.validator.js';
@@ -20,6 +21,14 @@ router.post('/register', validateBody(registerSchema), (req, res, next) => authC
 
 // Obtener datos del usuario actual autenticado
 router.get('/me', authenticateToken, (req, res, next) => authController.me(req, res, next));
+
+// Cambiar contraseña obligatoria o voluntaria (usuario autenticado)
+router.post(
+  '/change-password',
+  authenticateToken,
+  validateBody(changePasswordSchema),
+  (req, res, next) => authController.changePassword(req, res, next)
+);
 
 // Catálogo de permisos del sistema (Cualquier usuario autenticado)
 router.get('/permissions', authenticateToken, (req, res) => authController.getAvailablePermissions(req, res));
@@ -82,6 +91,14 @@ router.put(
   requireRole('admin'),
   validateBody(updateUserSchema),
   (req, res, next) => authController.updateUser(req, res, next)
+);
+
+// Reiniciar contraseña de un usuario a su username (Solo Admin)
+router.post(
+  '/users/:id/reset-password',
+  authenticateToken,
+  requireRole('admin'),
+  (req, res, next) => authController.resetUserPassword(req, res, next)
 );
 
 // Eliminar usuario

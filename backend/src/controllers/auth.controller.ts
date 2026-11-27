@@ -8,17 +8,23 @@ export class AuthController {
   // ==========================================
   public async login(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { email, password } = req.body;
+      const { identifier, email, username, password } = req.body;
+      const loginIdentifier = identifier || email || username;
 
-      if (!email || !password) {
+      if (!loginIdentifier || !password) {
         res.status(400).json({
           success: false,
-          error: 'Email y contraseña son obligatorios'
+          error: 'Correo electrónico o nombre de usuario y contraseña son obligatorios'
         });
         return;
       }
 
-      const result = await authService.login({ email, password });
+      const result = await authService.login({
+        identifier: loginIdentifier,
+        email: loginIdentifier,
+        username: loginIdentifier,
+        password
+      });
       res.json({
         success: true,
         message: 'Sesión iniciada con éxito',
@@ -34,9 +40,9 @@ export class AuthController {
 
   public async register(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { name, email, password, role, roleId, permissions } = req.body;
+      const { name, email, username, password, role, roleIds, roleId, permissions } = req.body;
 
-      const result = await authService.register({ name, email, password, role, roleId, permissions });
+      const result = await authService.register({ name, email, username, password, role, roleIds, roleId, permissions });
       res.status(201).json({
         success: true,
         message: 'Usuario registrado correctamente',
@@ -158,13 +164,15 @@ export class AuthController {
 
   public async createUser(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { name, email, password, role, roleId, permissions } = req.body;
+      const { name, email, username, password, role, roleIds, roleId, permissions } = req.body;
 
       const result = await authService.register({
         name,
         email,
+        username,
         password,
         role: role || 'user',
+        roleIds,
         roleId,
         permissions
       });
@@ -217,6 +225,44 @@ export class AuthController {
       res.status(400).json({
         success: false,
         error: error.message || 'Error al eliminar usuario'
+      });
+    }
+  }
+
+  public async resetUserPassword(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const targetId = String(req.params.id);
+      const updated = await authService.resetPassword(targetId);
+      res.json({
+        success: true,
+        message: `Contraseña restablecida exitosamente a su nombre de usuario '${updated.username}'. El usuario deberá cambiarla al iniciar sesión.`,
+        data: updated
+      });
+    } catch (error: any) {
+      res.status(400).json({
+        success: false,
+        error: error.message || 'Error al reiniciar contraseña'
+      });
+    }
+  }
+
+  public async changePassword(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({ success: false, error: 'No autenticado' });
+        return;
+      }
+      const { newPassword } = req.body;
+      const result = await authService.changePassword(req.user.id, newPassword);
+      res.json({
+        success: true,
+        message: 'Contraseña actualizada con éxito',
+        data: result
+      });
+    } catch (error: any) {
+      res.status(400).json({
+        success: false,
+        error: error.message || 'Error al actualizar contraseña'
       });
     }
   }

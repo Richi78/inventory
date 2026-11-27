@@ -43,17 +43,19 @@ export const seedRoles: RoleDTO[] = [
 ];
 
 // Usuarios por defecto para pruebas:
-// Admin: 'admin@celiciosa.com'  / Contraseña: 'Admin123!'
+// Admin: 'admin@celiciosa.com'  / Contraseña: 'Password123!'
 // User:  'usuario@celiciosa.com' / Contraseña: 'User123!'
 export const seedUsers: User[] = [
   {
     id: 'user-admin-1',
     name: 'Administrador del Taller',
     email: 'admin@celiciosa.com',
-    passwordHash: bcrypt.hashSync('Admin123!', 10),
+    username: 'admin',
+    passwordHash: bcrypt.hashSync('Password123!', 10),
+    mustChangePassword: false,
     role: 'admin',
-    roleId: 'role-admin',
-    roleName: 'Administrador',
+    roleIds: ['role-admin'],
+    roleNames: ['Administrador'],
     permissions: [...ALL_ADMIN_PERMISSIONS],
     createdAt: now,
     updatedAt: now
@@ -62,10 +64,12 @@ export const seedUsers: User[] = [
     id: 'user-staff-1',
     name: 'Operador de Cocina',
     email: 'usuario@celiciosa.com',
+    username: 'operador',
     passwordHash: bcrypt.hashSync('User123!', 10),
+    mustChangePassword: false,
     role: 'user',
-    roleId: 'role-operator',
-    roleName: 'Operador de Taller',
+    roleIds: ['role-operator'],
+    roleNames: ['Operador de Taller'],
     permissions: [...DEFAULT_USER_PERMISSIONS],
     createdAt: now,
     updatedAt: now

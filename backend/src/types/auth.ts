@@ -51,10 +51,12 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  username: string;
   passwordHash: string;
+  mustChangePassword: boolean;
   role: UserRole;
-  roleId?: string | null;
-  roleName?: string;
+  roleIds: string[];
+  roleNames: string[];
   permissions: string[];
   createdAt: string;
   updatedAt: string;
@@ -63,34 +65,49 @@ export interface User {
 export interface UserPayload {
   id: string;
   email: string;
+  username: string;
   name: string;
+  mustChangePassword: boolean;
   role: UserRole;
-  roleId?: string | null;
-  roleName?: string;
+  roleIds: string[];
+  roleNames: string[];
   permissions: string[];
 }
 
 export interface LoginDTO {
-  email: string;
+  email?: string;
+  username?: string;
+  identifier?: string;
   password: string;
 }
 
 export interface RegisterDTO {
   name: string;
   email: string;
-  password: string;
+  username: string;
+  password?: string;
+  mustChangePassword?: boolean;
   role?: UserRole;
-  roleId?: string;
+  roleIds?: string[];
+  roleId?: string; // Compatibilidad hacia atrás
   permissions?: string[];
 }
 
 export interface UpdateUserDTO {
   name?: string;
   email?: string;
+  username?: string;
   password?: string;
+  mustChangePassword?: boolean;
   role?: UserRole;
+  roleIds?: string[];
   roleId?: string;
   permissions?: string[];
+}
+
+export interface ChangePasswordDTO {
+  newPassword: string;
+  confirmPassword: string;
 }
 
 // Extender el Request de Express para incluir el usuario autenticado

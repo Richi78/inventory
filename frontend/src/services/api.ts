@@ -65,11 +65,16 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 export const api = {
   auth: {
     async login(data: LoginFormData): Promise<{ user: UserPayload; token: string }> {
+      const idValue = (data as any).identifier || (data as any).email || (data as any).username;
       const res = await request<{ success: boolean; data: { user: UserPayload; token: string } }>(
         '/auth/login',
         {
           method: 'POST',
-          body: JSON.stringify(data)
+          body: JSON.stringify({
+            ...data,
+            identifier: idValue,
+            email: idValue
+          })
         }
       );
       return res.data;
@@ -77,6 +82,17 @@ export const api = {
 
     async me(): Promise<UserPayload> {
       const res = await request<{ success: boolean; data: UserPayload }>('/auth/me');
+      return res.data;
+    },
+
+    async changePassword(data: { newPassword: string; confirmPassword: string }): Promise<{ user: UserPayload; token: string }> {
+      const res = await request<{ success: boolean; data: { user: UserPayload; token: string } }>(
+        '/auth/change-password',
+        {
+          method: 'POST',
+          body: JSON.stringify(data)
+        }
+      );
       return res.data;
     }
   },
@@ -223,6 +239,16 @@ export const api = {
       await request<{ success: boolean }>(`/auth/users/${id}`, {
         method: 'DELETE'
       });
+    },
+
+    async resetPassword(id: string): Promise<UserDetail> {
+      const res = await request<{ success: boolean; message: string; data: UserDetail }>(
+        `/auth/users/${id}/reset-password`,
+        {
+          method: 'POST'
+        }
+      );
+      return res.data;
     }
   },
 

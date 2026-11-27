@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import type { ProductDetail, InventoryItem, ProductFormData } from '../types/index.js';
 import { useAuth } from '../context/AuthContext.js';
 import { api } from '../services/api.js';
 import { ProductModal } from './ProductModal.js';
 import { ConfirmModal } from './ConfirmModal.js';
+import { IconPlus, IconEdit, IconTrash, IconSearch, IconAlert, IconRecipes, IconClose } from './Icons.js';
 
 interface ProductsViewProps {
   inventoryItems: InventoryItem[];
@@ -15,6 +16,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
   const [products, setProducts] = useState<ProductDetail[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductDetail | null>(null);
@@ -36,6 +38,16 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
   useEffect(() => {
     fetchProducts();
   }, []);
+
+  const filteredProducts = useMemo(() => {
+    const q = query.toLowerCase().trim();
+    if (!q) return products;
+    return products.filter(
+      p =>
+        p.name.toLowerCase().includes(q) ||
+        p.ingredients.some(ing => ing.itemName.toLowerCase().includes(q))
+    );
+  }, [products, query]);
 
   const handleOpenNew = () => {
     if (!canManage) return;
@@ -66,68 +78,161 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
 
   return (
     <div>
-      <div className="bar">
+      <div className="page-header">
+        <div>
+          <h1>Productos y Recetas</h1>
+          <p className="page-header-subtitle">
+            {products.length} receta(s) configuradas con sus fórmulas de insumos y rendimientos.
+          </p>
+        </div>
+
         {canManage && (
-          <button className="pri" onClick={handleOpenNew}>
-            + Nuevo producto
+          <button type="button" className="pri" onClick={handleOpenNew}>
+            <IconPlus />
+            <span>Nueva receta</span>
           </button>
         )}
-        <span className="m" style={{ marginLeft: '4px' }}>
-          {products.length} producto(s) y recetas registradas
-        </span>
       </div>
 
-      {error && <div className="general-error">{error}</div>}
+      {products.length > 0 && (
+        <search>
+          <div className="bar">
+            <div className="search-field">
+              <span className="search-field-icon">
+                <IconSearch />
+              </span>
+              <input
+                type="search"
+                aria-label="Buscar producto o ingrediente"
+                placeholder="Buscar receta o ingrediente…"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="password-toggle-btn"
+                  onClick={() => setQuery('')}
+                  aria-label="Limpiar búsqueda"
+                >
+                  <IconClose size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+        </search>
+      )}
+
+      {error && (
+        <div className="general-error" role="alert">
+          <IconAlert />
+          <span>{error}</span>
+        </div>
+      )}
 
       {loading ? (
-        <p className="m">Cargando productos...</p>
-      ) : products.length === 0 ? (
-        <div className="card">
-          <p className="m">Aún no hay productos registrados.</p>
-          {canManage && (
-            <button className="pri" style={{ marginTop: '8px' }} onClick={handleOpenNew}>
-              Crear primera receta
+        <div className="empty-state">
+          <p style={{ margin: 0 }}>Cargando catálogo de recetas...</p>
+        </div>
+      ) : filteredProducts.length === 0 ? (
+        <div className="empty-state">
+          <div style={{ marginBottom: '0.5rem', color: 'var(--mu)' }}>
+            <IconRecipes size={28} />
+          </div>
+          <p style={{ margin: '0 0 0.35rem', fontWeight: 600, color: 'var(--fg)' }}>
+            {query ? 'No hay recetas que coincidan con tu búsqueda' : 'Aún no hay productos registrados'}
+          </p>
+          <p className="m" style={{ margin: 0, fontSize: '0.875rem' }}>
+            {query
+              ? 'Intenta con otro nombre o limpia el filtro.'
+              : 'Agrega tu primera receta para poder calcular insumos en la orden del día.'}
+          </p>
+          {!query && canManage && (
+            <button type="button" className="pri" style={{ marginTop: '1rem' }} onClick={handleOpenNew}>
+              <IconPlus />
+              <span>Crear primera receta</span>
             </button>
           )}
         </div>
       ) : (
-        products.map(p => (
-          <div key={p.id} className="card">
-            <div className="row">
-              <b style={{ fontSize: '16px' }}>{p.name}</b>
-              <span className="sp" />
+        <div className="recipes-grid">
+          {filteredProducts.map(p => (
+            <article key={p.id} className="card">
+              <header style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem' }}>
+                <div>
+                  <h3 style={{ margin: '0 0 0.3rem', fontSize: '1.05rem' }}>{p.name}</h3>
+                  <span className="b a" style={{ fontSize: '0.75rem' }}>
+                    Rinde: {p.yieldQuantity.toLocaleString('es-BO')} {p.yieldUnit}
+                  </span>
+                </div>
 
-              {canManage && (
-                <>
-                  <button className="sec" onClick={() => handleOpenEdit(p)}>
-                    Editar
-                  </button>
-                  <button className="danger" onClick={() => setProductToDelete(p)}>
-                    Eliminar
-                  </button>
-                </>
-              )}
-            </div>
+                {canManage && (
+                  <div style={{ display: 'flex', gap: '0.35rem', flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="sec icon-only"
+                      onClick={() => handleOpenEdit(p)}
+                      aria-label={`Editar receta ${p.name}`}
+                      title="Editar receta"
+                    >
+                      <IconEdit />
+                    </button>
+                    <button
+                      type="button"
+                      className="danger icon-only"
+                      onClick={() => setProductToDelete(p)}
+                      aria-label={`Eliminar receta ${p.name}`}
+                      title="Eliminar receta"
+                    >
+                      <IconTrash />
+                    </button>
+                  </div>
+                )}
+              </header>
 
-            <p className="m" style={{ margin: '4px 0 10px' }}>
-              Cada receta rinde: <b>{p.yieldQuantity}</b> {p.yieldUnit}
-            </p>
+              <div
+                style={{
+                  borderTop: '1px solid var(--bd)',
+                  paddingTop: '0.65rem',
+                  marginTop: '0.15rem',
+                  flex: 1
+                }}
+              >
+                <div
+                  className="m"
+                  style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem' }}
+                >
+                  Insumos por receta ({p.ingredients.length})
+                </div>
 
-            <p className="m" style={{ fontSize: '13px', margin: '6px 0 4px', fontWeight: 600 }}>
-              Ingredientes necesarios por receta:
-            </p>
-            <ul style={{ margin: 0, paddingLeft: '20px', columns: 2 }}>
-              {p.ingredients.map(ing => (
-                <li key={ing.id} style={{ fontSize: '14px', marginBottom: '3px' }}>
-                  {ing.itemName}: <b>{ing.quantity.toLocaleString('es-BO')}</b> {ing.itemUnit}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))
+                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  {p.ingredients.map(ing => (
+                    <li
+                      key={ing.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        fontSize: '0.875rem',
+                        padding: '0.25rem 0.5rem',
+                        borderRadius: '6px',
+                        background: 'var(--bg-subtle)'
+                      }}
+                    >
+                      <span>{ing.itemName}</span>
+                      <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                        {ing.quantity.toLocaleString('es-BO')}{' '}
+                        <span className="m" style={{ fontWeight: 400 }}>{ing.itemUnit}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </article>
+          ))}
+        </div>
       )}
 
-      {/* Modal para Crear / Editar Receta */}
       {isModalOpen && canManage && (
         <ProductModal
           product={editingProduct}
@@ -137,7 +242,6 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
         />
       )}
 
-      {/* Modal de confirmación para eliminar producto (sin native alerts) */}
       {productToDelete && (
         <ConfirmModal
           title="Eliminar producto"

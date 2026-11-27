@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext.js';
 import { Navbar, type ActiveTab } from './components/Navbar.js';
 import { LoginView } from './components/LoginView.js';
+import { ChangePasswordView } from './components/ChangePasswordView.js';
 import { InventoryView } from './components/InventoryView.js';
 import { ProductsView } from './components/ProductsView.js';
 import { DailyOrderView } from './components/DailyOrderView.js';
@@ -50,6 +51,10 @@ function MainApp() {
     return <LoginView />;
   }
 
+  if (user?.mustChangePassword) {
+    return <ChangePasswordView />;
+  }
+
   const canManageInventory = hasPermission('inventory:manage');
 
   // Handlers para Insumos
@@ -91,29 +96,31 @@ function MainApp() {
   };
 
   return (
-    <main>
+    <div className="app-shell">
       <Navbar activeTab={activeTab} onSelectTab={setActiveTab} />
 
-      {activeTab === 'inv' && hasPermission('inventory:view') && (
-        <InventoryView
-          onNewItem={handleOpenNewItem}
-          onEditItem={handleOpenEditItem}
-          onAdjustStock={handleOpenStockAdjust}
-          refreshTrigger={refreshTrigger}
-        />
-      )}
+      <main className="main-content">
+        {activeTab === 'inv' && hasPermission('inventory:view') && (
+          <InventoryView
+            onNewItem={handleOpenNewItem}
+            onEditItem={handleOpenEditItem}
+            onAdjustStock={handleOpenStockAdjust}
+            refreshTrigger={refreshTrigger}
+          />
+        )}
 
-      {activeTab === 'prod' && hasPermission('products:view') && (
-        <ProductsView inventoryItems={inventoryItems} />
-      )}
+        {activeTab === 'prod' && hasPermission('products:view') && (
+          <ProductsView inventoryItems={inventoryItems} />
+        )}
 
-      {activeTab === 'ord' && hasPermission('orders:view') && (
-        <DailyOrderView onOrderProcessed={handleOrderProcessed} />
-      )}
+        {activeTab === 'ord' && hasPermission('orders:view') && (
+          <DailyOrderView onOrderProcessed={handleOrderProcessed} />
+        )}
 
-      {activeTab === 'admin' && isAdmin && (
-        <AdminUsersView />
-      )}
+        {activeTab === 'admin' && isAdmin && (
+          <AdminUsersView />
+        )}
+      </main>
 
       {/* Modal de Crear / Editar Ítem */}
       {isItemModalOpen && canManageInventory && (
@@ -133,7 +140,7 @@ function MainApp() {
           onConfirm={handleConfirmStockAdjust}
         />
       )}
-    </main>
+    </div>
   );
 }
 

@@ -3,6 +3,7 @@ import type { ProductDetail, InventoryItem, ProductFormData } from '../types/ind
 import { productFormSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { NumericInput } from './NumericInput.js';
+import { IconAlert, IconClose, IconPlus, IconTrash } from './Icons.js';
 
 interface ProductModalProps {
   product?: ProductDetail | null;
@@ -70,7 +71,6 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       }))
     };
 
-    // Validación Zod
     const validation = productFormSchema.safeParse(formData);
     if (!validation.success) {
       const fieldErrors: Record<string, string> = {};
@@ -96,10 +96,27 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
   return (
     <div className="modal-overlay" {...backdropProps}>
-      <div className="box" style={{ maxWidth: '560px' }}>
-        <h3>{isEditing ? `Editar Producto: ${product?.name}` : 'Nuevo Producto y Receta'}</h3>
+      <div className="box" style={{ maxWidth: '580px' }}>
+        <div className="modal-header">
+          <h3>{isEditing ? `Editar Receta: ${product?.name}` : 'Nueva Receta de Producto'}</h3>
+          <button
+            type="button"
+            className="sec icon-only"
+            onClick={onClose}
+            disabled={saving}
+            aria-label="Cerrar"
+            style={{ border: 'none' }}
+          >
+            <IconClose />
+          </button>
+        </div>
 
-        {generalError && <div className="general-error">{generalError}</div>}
+        {generalError && (
+          <div className="general-error" role="alert">
+            <IconAlert />
+            <span>{generalError}</span>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit}>
           <label>
@@ -110,11 +127,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               onChange={e => setName(e.target.value)}
               placeholder="Ej. Minidonas (bandeja de 4 unidades)"
               style={{ borderColor: errors['name'] ? 'var(--rf)' : undefined }}
+              autoFocus
             />
             {errors['name'] && <span className="field-error">{errors['name']}</span>}
           </label>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '8px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '125px 1fr', gap: '0.625rem' }}>
             <label>
               Rendimiento
               <NumericInput
@@ -142,68 +160,85 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             </label>
           </div>
 
-          <div style={{ marginTop: '16px' }}>
-            <p className="m" style={{ marginBottom: '8px', fontWeight: 600 }}>
-              Ingredientes y materiales por receta:
-            </p>
+          <div style={{ marginTop: '1.15rem', borderTop: '1px solid var(--bd)', paddingTop: '0.85rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
+              <b style={{ fontSize: '0.875rem' }}>Ingredientes y materiales por receta</b>
+              <span className="chip" style={{ fontSize: '0.75rem' }}>{ingredients.length}</span>
+            </div>
 
             {errors['ingredients'] && (
-              <span className="field-error" style={{ marginBottom: '8px' }}>
+              <span className="field-error" style={{ marginBottom: '0.5rem' }}>
                 {errors['ingredients']}
               </span>
             )}
 
-            {ingredients.map((ing, idx) => {
-              const selectedItem = inventoryItems.find(i => i.id === ing.itemId);
-              return (
-                <div key={idx} className="row" style={{ alignItems: 'flex-start' }}>
-                  <select
-                    style={{ flex: 1 }}
-                    value={ing.itemId}
-                    onChange={e => handleIngredientChange(idx, 'itemId', e.target.value)}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              {ingredients.map((ing, idx) => {
+                const selectedItem = inventoryItems.find(i => i.id === ing.itemId);
+                return (
+                  <div
+                    key={idx}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      padding: '0.4rem 0.5rem',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--bd)'
+                    }}
                   >
-                    {inventoryItems.map(it => (
-                      <option key={it.id} value={it.id}>
-                        {it.name} ({it.unit})
-                      </option>
-                    ))}
-                  </select>
+                    <select
+                      aria-label={`Insumo ${idx + 1}`}
+                      style={{ flex: 1, marginTop: 0 }}
+                      value={ing.itemId}
+                      onChange={e => handleIngredientChange(idx, 'itemId', e.target.value)}
+                    >
+                      {inventoryItems.map(it => (
+                        <option key={it.id} value={it.id}>
+                          {it.name} ({it.unit})
+                        </option>
+                      ))}
+                    </select>
 
-                  <NumericInput
-                    style={{ width: '100px' }}
-                    value={ing.quantity}
-                    onChange={val => handleIngredientChange(idx, 'quantity', val)}
-                    placeholder="Cantidad"
-                  />
+                    <NumericInput
+                      aria-label={`Cantidad ingrediente ${idx + 1}`}
+                      style={{ width: '92px', marginTop: 0 }}
+                      value={ing.quantity}
+                      onChange={val => handleIngredientChange(idx, 'quantity', val)}
+                      placeholder="Cant."
+                    />
 
-                  <span className="m" style={{ minWidth: '45px', paddingTop: '7px' }}>
-                    {selectedItem?.unit || ''}
-                  </span>
+                    <span className="m" style={{ minWidth: '38px', fontSize: '0.825rem' }}>
+                      {selectedItem?.unit || ''}
+                    </span>
 
-                  <button
-                    type="button"
-                    className="danger"
-                    style={{ padding: '6px 10px' }}
-                    onClick={() => handleRemoveIngredient(idx)}
-                    title="Eliminar ingrediente de la receta"
-                  >
-                    ✕
-                  </button>
-                </div>
-              );
-            })}
+                    <button
+                      type="button"
+                      className="danger icon-only"
+                      onClick={() => handleRemoveIngredient(idx)}
+                      aria-label="Eliminar ingrediente de la receta"
+                      title="Eliminar ingrediente de la receta"
+                    >
+                      <IconTrash size={14} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
 
             <button
               type="button"
               className="sec"
-              style={{ marginTop: '6px', fontSize: '13px' }}
+              style={{ marginTop: '0.65rem', fontSize: '0.825rem' }}
               onClick={handleAddIngredient}
             >
-              + Agregar ingrediente / material
+              <IconPlus size={14} />
+              <span>Agregar ingrediente / material</span>
             </button>
           </div>
 
-          <div className="row" style={{ marginTop: '20px' }}>
+          <div className="row" style={{ marginTop: '1.25rem' }}>
             <button type="button" className="sec" onClick={onClose} disabled={saving}>
               Cancelar
             </button>

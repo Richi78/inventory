@@ -12,6 +12,7 @@ interface AuthContextType {
   login: (data: LoginFormData) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
+  changePassword: (data: { newPassword: string; confirmPassword: string }) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -61,6 +62,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const changePassword = async (data: { newPassword: string; confirmPassword: string }) => {
+    const result = await api.auth.changePassword(data);
+    setUser(result.user);
+    setToken(result.token);
+    localStorage.setItem('inventory_token', result.token);
+    localStorage.setItem('inventory_user', JSON.stringify(result.user));
+  };
+
   const isAdmin = user?.role === 'admin';
   const isAuthenticated = Boolean(user && token);
 
@@ -80,7 +89,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         hasPermission,
         login,
         logout,
-        refreshUser
+        refreshUser,
+        changePassword
       }}
     >
       {children}

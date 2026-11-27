@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
+import { IconAlert, IconClose } from './Icons.js';
 
 interface ConfirmModalProps {
   title: string;
@@ -39,20 +40,37 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 
   return (
     <div className="modal-overlay" {...backdropProps}>
-      <div className="box" style={{ maxWidth: '400px' }}>
-        <h3 style={{ marginTop: 0, fontSize: '17px' }}>
-          {isDanger ? '⚠️ ' : '💬 '}
-          {title}
-        </h3>
+      <div className="box" style={{ maxWidth: '420px' }}>
+        <div className="modal-header">
+          <h3 style={{ color: isDanger ? 'var(--rf)' : undefined }}>
+            {isDanger && <IconAlert size={19} />}
+            <span>{title}</span>
+          </h3>
+          <button
+            type="button"
+            className="sec icon-only"
+            onClick={onClose}
+            disabled={loading}
+            aria-label="Cerrar"
+            style={{ border: 'none' }}
+          >
+            <IconClose />
+          </button>
+        </div>
 
-        {error && <div className="general-error">{error}</div>}
+        {error && (
+          <div className="general-error" role="alert">
+            <IconAlert />
+            <span>{error}</span>
+          </div>
+        )}
 
-        <p className="m" style={{ fontSize: '14px', lineHeight: 1.5, margin: '8px 0 16px' }}>
+        <p className="m" style={{ fontSize: '0.925rem', lineHeight: 1.55, margin: '0 0 1.25rem' }}>
           {message}
         </p>
 
-        <div className="row" style={{ justifyContent: 'flex-end', gap: '8px' }}>
-          <button type="button" className="sec" onClick={onClose} disabled={loading}>
+        <div className="row" style={{ justifyContent: 'flex-end', gap: '0.5rem' }}>
+          <button type="button" className="sec" onClick={onClose} disabled={loading} autoFocus>
             {cancelText}
           </button>
           <button

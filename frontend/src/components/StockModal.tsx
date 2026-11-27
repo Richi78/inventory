@@ -3,6 +3,7 @@ import type { InventoryItem, StockAdjustmentPayload } from '../types/index.js';
 import { stockAdjustmentFormSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { NumericInput } from './NumericInput.js';
+import { IconAlert, IconClose, IconMinus, IconPlus } from './Icons.js';
 
 interface StockModalProps {
   item: InventoryItem;
@@ -28,7 +29,6 @@ export const StockModal: React.FC<StockModalProps> = ({ item, type, onClose, onC
     e.preventDefault();
     setError(null);
 
-    // Validación con Zod
     const validation = stockAdjustmentFormSchema.safeParse({
       amount: parseFloat(amountStr),
       reason: reason || undefined
@@ -57,14 +57,47 @@ export const StockModal: React.FC<StockModalProps> = ({ item, type, onClose, onC
   return (
     <div className="modal-overlay" {...backdropProps}>
       <div className="box">
-        <h3>
-          {isBuy ? '➕ Registrar Compra / Ingreso' : '➖ Registrar Retiro / Consumo'}
-        </h3>
-        <p className="m" style={{ marginTop: 0 }}>
-          Ítem: <b>{item.name}</b> (Stock actual: {item.quantity} {item.unit})
-        </p>
+        <div className="modal-header">
+          <h3>
+            {isBuy ? <IconPlus size={18} /> : <IconMinus size={18} />}
+            <span>{isBuy ? 'Registrar Compra / Ingreso' : 'Registrar Retiro / Consumo'}</span>
+          </h3>
+          <button
+            type="button"
+            className="sec icon-only"
+            onClick={onClose}
+            disabled={saving}
+            aria-label="Cerrar"
+            style={{ border: 'none' }}
+          >
+            <IconClose />
+          </button>
+        </div>
 
-        {error && <div className="general-error">{error}</div>}
+        <div
+          style={{
+            padding: '0.65rem 0.85rem',
+            background: 'var(--bg-subtle)',
+            borderRadius: 'var(--radius-sm)',
+            border: '1px solid var(--bd)',
+            marginBottom: '0.85rem',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center'
+          }}
+        >
+          <span style={{ fontWeight: 600 }}>{item.name}</span>
+          <span className="m" style={{ fontSize: '0.85rem', fontVariantNumeric: 'tabular-nums' }}>
+            Stock actual: <b>{item.quantity.toLocaleString('es-BO')}</b> {item.unit}
+          </span>
+        </div>
+
+        {error && (
+          <div className="general-error" role="alert">
+            <IconAlert />
+            <span>{error}</span>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit}>
           <label>
@@ -90,16 +123,18 @@ export const StockModal: React.FC<StockModalProps> = ({ item, type, onClose, onC
           {parsedAmount > 0 && (
             <div
               style={{
-                marginTop: '10px',
-                padding: '8px 12px',
-                borderRadius: '8px',
-                background: 'var(--bg)',
-                fontSize: '13px'
+                marginTop: '0.85rem',
+                padding: '0.65rem 0.85rem',
+                borderRadius: 'var(--radius-sm)',
+                background: !isBuy && parsedAmount > item.quantity ? 'var(--rb)' : 'var(--ac-soft)',
+                color: !isBuy && parsedAmount > item.quantity ? 'var(--rf)' : 'var(--ac)',
+                fontSize: '0.85rem',
+                fontVariantNumeric: 'tabular-nums'
               }}
             >
-              Nuevo stock proyectado: <b>{projectedQuantity} {item.unit}</b>
+              Nuevo stock proyectado: <b>{projectedQuantity.toLocaleString('es-BO')} {item.unit}</b>
               {!isBuy && parsedAmount > item.quantity && (
-                <span style={{ color: 'var(--rf)', display: 'block', marginTop: '2px' }}>
+                <span style={{ display: 'block', marginTop: '0.2rem', fontSize: '0.8rem' }}>
                   ⚠️ Atención: El retiro supera el stock actual disponible.
                 </span>
               )}

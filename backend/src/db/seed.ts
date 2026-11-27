@@ -32,30 +32,49 @@ async function main() {
     console.log(`   🛡️ Rol listo: ${role.name} (${role.permissions.length} permisos)`);
   }
 
-  // 2. Cargar Usuarios vinculados a su Rol
+  // 2. Cargar Usuarios vinculados a sus Roles
   for (const user of seedUsers) {
-    const roleRecord = await prisma.role.findUnique({
-      where: { name: user.roleName || (user.role === 'admin' ? 'Administrador' : 'Operador de Taller') }
+    const roleRecords = await prisma.role.findMany({
+      where: {
+        OR: [
+          { id: { in: user.roleIds } },
+          { name: { in: user.roleNames } }
+        ]
+      }
     });
+
+    const isUserAdmin = user.role === 'admin' || roleRecords.some(r => r.name === 'Administrador');
+    const accumulatedPermissions = isUserAdmin
+      ? user.permissions
+      : Array.from(new Set(roleRecords.flatMap(r => r.permissions)));
 
     await prisma.user.upsert({
       where: { email: user.email },
       update: {
-        role: user.role,
-        roleId: roleRecord?.id || user.roleId,
-        permissions: roleRecord?.permissions || user.permissions
+        username: user.username,
+        passwordHash: user.passwordHash,
+        mustChangePassword: user.mustChangePassword,
+        role: isUserAdmin ? 'admin' : 'user',
+        permissions: accumulatedPermissions,
+        roles: {
+          set: roleRecords.map(r => ({ id: r.id }))
+        }
       },
       create: {
         id: user.id,
         name: user.name,
         email: user.email,
+        username: user.username,
         passwordHash: user.passwordHash,
-        role: user.role,
-        roleId: roleRecord?.id || user.roleId,
-        permissions: roleRecord?.permissions || user.permissions
+        mustChangePassword: user.mustChangePassword,
+        role: isUserAdmin ? 'admin' : 'user',
+        permissions: accumulatedPermissions,
+        roles: {
+          connect: roleRecords.map(r => ({ id: r.id }))
+        }
       }
     });
-    console.log(`   👤 Usuario listo: ${user.name} (${user.email}) - Rol: ${roleRecord?.name || user.role}`);
+    console.log(`   👤 Usuario listo: ${user.name} (${user.email}) - Roles: ${roleRecords.map(r => r.name).join(', ')}`);
   }
 
   // 2. Cargar Insumos del Taller

@@ -1,14 +1,20 @@
 import { z } from 'zod';
 
+export const strongPasswordSchema = z
+  .string()
+  .min(8, 'La contraseña debe tener al menos 8 caracteres')
+  .regex(/[A-Z]/, 'Debe contener al menos una letra mayúscula (A-Z)')
+  .regex(/\d/, 'Debe contener al menos un número (0-9)')
+  .regex(/[^a-zA-Z0-9]/, 'Debe contener al menos un carácter especial (@, $, !, %, *, ?, &, etc.)');
+
 export const loginSchema = z.object({
-  email: z
+  identifier: z
     .string()
     .trim()
-    .min(1, 'El correo electrónico es obligatorio')
-    .email('Formato de correo no válido'),
+    .min(1, 'Ingresa tu correo electrónico o nombre de usuario'),
   password: z
     .string()
-    .min(6, 'La contraseña debe tener al menos 6 caracteres')
+    .min(1, 'Ingresa tu contraseña')
 });
 
 export const itemFormSchema = z.object({
@@ -86,19 +92,41 @@ export const updateRoleSchema = z.object({
 export const createUserSchema = z.object({
   name: z.string().trim().min(2, 'El nombre debe tener al menos 2 caracteres'),
   email: z.string().trim().email('El correo electrónico no tiene un formato válido'),
-  password: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres'),
+  username: z
+    .string()
+    .trim()
+    .min(3, 'El nombre de usuario es obligatorio (mínimo 3 caracteres)')
+    .max(30, 'El nombre de usuario no puede exceder 30 caracteres')
+    .regex(/^[a-zA-Z0-9_.-]+$/, 'Solo letras, números, puntos, guiones y guiones bajos'),
+  password: z.string().optional().or(z.literal('')),
   role: z.enum(['admin', 'user'], { message: 'El rol debe ser Administrador u Operador' }).optional(),
-  roleId: z.string().min(1, 'Debes seleccionar un rol para el usuario'),
+  roleIds: z.array(z.string()).min(1, 'Debes seleccionar al menos un rol para el usuario'),
   permissions: z.array(z.string()).default([])
 });
 
 export const updateUserSchema = z.object({
   name: z.string().trim().min(2, 'El nombre debe tener al menos 2 caracteres'),
   email: z.string().trim().email('El correo electrónico no tiene un formato válido'),
-  password: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres').optional().or(z.literal('')),
+  username: z
+    .string()
+    .trim()
+    .min(3, 'El nombre de usuario debe tener al menos 3 caracteres')
+    .max(30, 'El nombre de usuario no puede exceder 30 caracteres')
+    .regex(/^[a-zA-Z0-9_.-]+$/, 'Solo letras, números, puntos, guiones y guiones bajos')
+    .optional(),
+  password: strongPasswordSchema.optional().or(z.literal('')),
+  mustChangePassword: z.boolean().optional(),
   role: z.enum(['admin', 'user'], { message: 'El rol debe ser Administrador u Operador' }).optional(),
-  roleId: z.string().min(1, 'Debes seleccionar un rol para el usuario').optional(),
+  roleIds: z.array(z.string()).min(1, 'Debes seleccionar al menos un rol para el usuario').optional(),
   permissions: z.array(z.string()).default([])
+});
+
+export const changePasswordSchema = z.object({
+  newPassword: strongPasswordSchema,
+  confirmPassword: z.string().min(1, 'Debes confirmar la nueva contraseña')
+}).refine(data => data.newPassword === data.confirmPassword, {
+  message: 'Las contraseñas no coinciden',
+  path: ['confirmPassword']
 });
 
 export type LoginFormData = z.infer<typeof loginSchema>;
@@ -110,3 +138,4 @@ export type CreateUserFormValues = z.infer<typeof createUserSchema>;
 export type UpdateUserFormValues = z.infer<typeof updateUserSchema>;
 export type CreateRoleFormValues = z.infer<typeof createRoleSchema>;
 export type UpdateRoleFormValues = z.infer<typeof updateRoleSchema>;
+export type ChangePasswordFormValues = z.infer<typeof changePasswordSchema>;

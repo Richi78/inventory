@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import type {
   ProductDetail,
   OrderCalculationResult,
@@ -8,6 +8,7 @@ import { api } from '../services/api.js';
 import { ConfirmModal } from './ConfirmModal.js';
 import { NumericInput } from './NumericInput.js';
 import { useAuth } from '../context/AuthContext.js';
+import { IconPlus, IconTrash, IconAlert, IconOrders, IconCheck, IconRefresh } from './Icons.js';
 
 interface DailyOrderViewProps {
   onOrderProcessed: () => void;
@@ -18,20 +19,20 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
   const canCreate = hasPermission('orders:create');
   const canUndo = hasPermission('orders:undo');
 
+  const dateId = useId();
+  const notesId = useId();
+
   const [products, setProducts] = useState<ProductDetail[]>([]);
   const [orders, setOrders] = useState<ProductionOrderDetail[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Modal de confirmación para anular orden
   const [orderToUndo, setOrderToUndo] = useState<{ id: string; date: string } | null>(null);
 
-  // Formulario de la orden actual
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<Array<{ productId: string; recipesCount: number }>>([]);
   const [force, setForce] = useState(false);
 
-  // Estado del cálculo en vivo
   const [calculation, setCalculation] = useState<OrderCalculationResult | null>(null);
   const [calculating, setCalculating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -62,7 +63,6 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
     fetchData();
   }, []);
 
-  // Calcular necesidades cada vez que cambian las líneas
   useEffect(() => {
     const validLines = lines.filter(l => l.productId && l.recipesCount > 0);
     if (validLines.length === 0) {
@@ -128,7 +128,6 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
         items: validLines
       });
 
-      // Limpiar y refrescar
       setNotes('');
       setForce(false);
       if (products.length > 0) {
@@ -151,16 +150,20 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
   };
 
   if (loading) {
-    return <p className="m">Cargando módulo de orden del día...</p>;
+    return (
+      <div className="empty-state">
+        <p style={{ margin: 0 }}>Cargando módulo de orden del día...</p>
+      </div>
+    );
   }
 
   if (products.length === 0) {
     return (
-      <div className="card">
+      <div className="empty-state">
         <h3>Primero crea un producto</h3>
-        <p className="m">
+        <p className="m" style={{ marginTop: '0.5rem' }}>
           Para registrar una orden de producción, primero debes cargar al menos una receta en la pestaña{' '}
-          <b>Productos</b>.
+          <b>Recetas</b>.
         </p>
       </div>
     );
@@ -168,232 +171,294 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
 
   return (
     <div>
-      {error && <div className="general-error">{error}</div>}
-
-      {/* Tarjeta de Formulario de Orden */}
-      <div className="card">
-        <b style={{ fontSize: '16px' }}>📝 Nueva Orden de Producción Diaria</b>
-
-        <div className="row" style={{ marginTop: '12px' }}>
-          <label className="m" style={{ minWidth: '160px' }}>
-            Fecha de producción
-            <input
-              type="date"
-              value={date}
-              onChange={e => setDate(e.target.value)}
-              style={{ width: '100%', marginTop: '3px' }}
-            />
-          </label>
-
-          <label className="m" style={{ flex: 1 }}>
-            Notas / Lote (opcional)
-            <input
-              type="text"
-              value={notes}
-              onChange={e => setNotes(e.target.value)}
-              placeholder="Ej. Tanda mañana, Pedido especial..."
-              style={{ width: '100%', marginTop: '3px' }}
-            />
-          </label>
+      <div className="page-header">
+        <div>
+          <h1>Orden del Día y Producción</h1>
+          <p className="page-header-subtitle">
+            Planifica la tanda diaria, calcula el consumo de insumos al instante y descuenta del inventario.
+          </p>
         </div>
-
-        <p className="m" style={{ margin: '14px 0 8px', fontWeight: 600 }}>
-          Productos a preparar en la jornada:
-        </p>
-
-        {lines.map((line, idx) => {
-          const selectedProduct = products.find(p => p.id === line.productId);
-          const yieldTotal = selectedProduct ? selectedProduct.yieldQuantity * line.recipesCount : 0;
-
-          return (
-            <div key={idx} className="row" style={{ alignItems: 'center' }}>
-              <select
-                style={{ flex: 1 }}
-                value={line.productId}
-                onChange={e => handleLineChange(idx, 'productId', e.target.value)}
-              >
-                {products.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-
-              <NumericInput
-                style={{ width: '90px' }}
-                value={line.recipesCount}
-                onChange={val => handleLineChange(idx, 'recipesCount', val)}
-                placeholder="1"
-                min={0.1}
-              />
-
-              <span className="m" style={{ minWidth: '180px', fontSize: '13px' }}>
-                receta(s) = <b>{yieldTotal.toLocaleString('es-BO')}</b>{' '}
-                {selectedProduct?.yieldUnit.split(' ')[0] || ''}
-              </span>
-
-              <button
-                type="button"
-                className="danger"
-                style={{ padding: '6px 10px' }}
-                onClick={() => handleRemoveLine(idx)}
-                title="Quitar producto de la orden"
-              >
-                ✕
-              </button>
-            </div>
-          );
-        })}
-
-        <button
-          type="button"
-          className="sec"
-          style={{ marginTop: '8px', fontSize: '13px' }}
-          onClick={handleAddLine}
-        >
-          + Agregar otro producto
-        </button>
       </div>
 
-      {/* Tabla de Consumo de Inventario en Vivo */}
-      {calculating && <p className="m">Calculando disponibilidad de insumos...</p>}
-
-      {calculation && calculation.requirements.length > 0 && (
-        <div style={{ marginTop: '20px' }}>
-          <h3>
-            Consumo estimado del inventario <small>({calculation.requirements.length} insumos)</small>
-          </h3>
-
-          <div className="wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Insumo</th>
-                  <th className="n">Necesario</th>
-                  <th className="n">Disponible</th>
-                  <th className="n">Quedaría</th>
-                </tr>
-              </thead>
-              <tbody>
-                {calculation.requirements.map(req => {
-                  return (
-                    <tr
-                      key={req.itemId}
-                      style={{
-                        backgroundColor: req.isShort ? 'var(--rb)' : undefined
-                      }}
-                    >
-                      <td>
-                        <b>{req.itemName}</b>
-                      </td>
-                      <td className="n">
-                        <b>{req.needed.toLocaleString('es-BO')}</b> {req.itemUnit}
-                      </td>
-                      <td className="n">
-                        {req.available.toLocaleString('es-BO')} {req.itemUnit}
-                      </td>
-                      <td className="n" style={{ color: req.isShort ? 'var(--rf)' : undefined }}>
-                        {req.isShort ? (
-                          <b>Falta {req.shortage.toLocaleString('es-BO')} {req.itemUnit}</b>
-                        ) : (
-                          `${req.remaining.toLocaleString('es-BO')} ${req.itemUnit}`
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {calculation.hasShortage && (
-            <div style={{ marginTop: '12px' }}>
-              <p style={{ color: 'var(--rf)', fontWeight: 600, margin: '4px 0' }}>
-                ⚠️ Faltan {calculation.shortageCount} insumo(s) en inventario para completar la orden.
-              </p>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={force}
-                  onChange={e => setForce(e.target.checked)}
-                />
-                Registrar igualmente (los insumos faltantes quedarán en 0)
-              </label>
-            </div>
-          )}
-
-          <div className="bar" style={{ marginTop: '16px' }}>
-            {canCreate ? (
-              <button
-                className="pri"
-                onClick={handleSubmitOrder}
-                disabled={submitting || (calculation.hasShortage && !force)}
-                style={{ padding: '10px 18px', fontSize: '15px' }}
-              >
-                {submitting ? 'Procesando...' : 'Registrar orden y descontar inventario'}
-              </button>
-            ) : (
-              <p className="m" style={{ fontStyle: 'italic', margin: 0 }}>
-                ℹ️ Tienes permiso de consulta. Para registrar producción necesitas el permiso 'orders:create'.
-              </p>
-            )}
-          </div>
+      {error && (
+        <div className="general-error" role="alert">
+          <IconAlert />
+          <span>{error}</span>
         </div>
       )}
 
-      {/* Historial de Órdenes Registradas */}
-      <div style={{ marginTop: '36px' }}>
-        <h3>Órdenes de producción registradas ({orders.length})</h3>
+      {/* Workspace 2 columnas: Formulario + Calculadora en vivo */}
+      <div className="order-workspace">
+        {/* Columna izquierda: Configuración de orden */}
+        <section className="card" aria-label="Formulario de orden de producción">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
+            <IconOrders size={20} />
+            <h2 style={{ fontSize: '1.05rem', margin: 0 }}>Nueva Orden de Producción</h2>
+          </div>
 
-        {orders.length === 0 ? (
-          <p className="m">Aún no se han registrado órdenes de producción.</p>
-        ) : (
-          orders.map(o => (
-            <div key={o.id} className="card">
-              <div className="row">
-                <b style={{ fontSize: '15px' }}>
-                  📅 Fecha: {o.date.split('-').reverse().join('/')}
-                  {o.notes && <small style={{ marginLeft: '8px' }}>— {o.notes}</small>}
-                </b>
-                <span className="sp" />
-                {canUndo && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(150px, 180px) 1fr', gap: '0.75rem', marginBottom: '1.15rem' }}>
+            <div>
+              <label htmlFor={dateId} style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.25rem' }}>
+                Fecha de producción
+              </label>
+              <input
+                id={dateId}
+                type="date"
+                value={date}
+                onChange={e => setDate(e.target.value)}
+                style={{ width: '100%' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor={notesId} style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.25rem' }}>
+                Notas / Tanda (opcional)
+              </label>
+              <input
+                id={notesId}
+                type="text"
+                value={notes}
+                onChange={e => setNotes(e.target.value)}
+                placeholder="Ej. Tanda mañana, Pedido especial..."
+                style={{ width: '100%' }}
+              />
+            </div>
+          </div>
+
+          <div
+            className="m"
+            style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.55rem' }}
+          >
+            Productos a preparar en la jornada
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+            {lines.map((line, idx) => {
+              const selectedProduct = products.find(p => p.id === line.productId);
+              const yieldTotal = selectedProduct ? selectedProduct.yieldQuantity * line.recipesCount : 0;
+
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    flexWrap: 'wrap',
+                    padding: '0.5rem',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--bd)'
+                  }}
+                >
+                  <select
+                    aria-label={`Producto línea ${idx + 1}`}
+                    style={{ flex: '1 1 180px' }}
+                    value={line.productId}
+                    onChange={e => handleLineChange(idx, 'productId', e.target.value)}
+                  >
+                    {products.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <NumericInput
+                    aria-label={`Cantidad de recetas línea ${idx + 1}`}
+                    style={{ width: '78px', textAlign: 'center' }}
+                    value={line.recipesCount}
+                    onChange={val => handleLineChange(idx, 'recipesCount', val)}
+                    placeholder="1"
+                    min={0.1}
+                  />
+
+                  <span className="chip" style={{ fontSize: '0.775rem', fontVariantNumeric: 'tabular-nums' }}>
+                    = <b>{yieldTotal.toLocaleString('es-BO')}</b> {selectedProduct?.yieldUnit.split(' ')[0] || ''}
+                  </span>
+
                   <button
                     type="button"
-                    className="danger"
-                    style={{ fontSize: '13px' }}
-                    onClick={() => setOrderToUndo({ id: o.id, date: o.date })}
-                    title="Devolver las cantidades descontadas al inventario"
+                    className="danger icon-only"
+                    onClick={() => handleRemoveLine(idx)}
+                    aria-label="Quitar producto de la orden"
+                    title="Quitar producto de la orden"
                   >
-                    Anular y devolver al inventario
+                    <IconTrash size={14} />
                   </button>
-                )}
+                </div>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className="sec"
+            style={{ marginTop: '0.75rem', fontSize: '0.85rem' }}
+            onClick={handleAddLine}
+          >
+            <IconPlus size={15} />
+            <span>Agregar otro producto</span>
+          </button>
+        </section>
+
+        {/* Columna derecha: Calculadora en vivo */}
+        <section className="card" aria-label="Consumo estimado de inventario">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.85rem' }}>
+            <h2 style={{ fontSize: '1.05rem', margin: 0 }}>Consumo Estimado</h2>
+            {calculation && (
+              <span className="chip" style={{ fontSize: '0.75rem' }}>
+                {calculating ? 'Calculando...' : `${calculation.requirements.length} insumos`}
+              </span>
+            )}
+          </div>
+
+          {!calculation || calculation.requirements.length === 0 ? (
+            <p className="m" style={{ fontSize: '0.875rem', margin: 0 }}>
+              Selecciona productos y cantidades para calcular los insumos necesarios.
+            </p>
+          ) : (
+            <>
+              <div className="wrap" tabIndex={0} role="region" aria-label="Desglose de consumo de insumos">
+                <table style={{ minWidth: '340px' }}>
+                  <thead>
+                    <tr>
+                      <th>Insumo</th>
+                      <th className="n">Necesario</th>
+                      <th className="n">Quedaría</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {calculation.requirements.map(req => (
+                      <tr
+                        key={req.itemId}
+                        style={{
+                          backgroundColor: req.isShort ? 'var(--rb)' : undefined
+                        }}
+                      >
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{req.itemName}</div>
+                          <div className="m" style={{ fontSize: '0.75rem' }}>
+                            Stock: {req.available.toLocaleString('es-BO')} {req.itemUnit}
+                          </div>
+                        </td>
+                        <td className="n">
+                          <b>{req.needed.toLocaleString('es-BO')}</b> {req.itemUnit}
+                        </td>
+                        <td className="n" style={{ color: req.isShort ? 'var(--rf)' : 'var(--gf)', fontWeight: 600 }}>
+                          {req.isShort ? (
+                            <span>⚠️ Falta {req.shortage.toLocaleString('es-BO')} {req.itemUnit}</span>
+                          ) : (
+                            <span>{req.remaining.toLocaleString('es-BO')} {req.itemUnit}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
 
-              <p className="m" style={{ margin: '4px 0 6px', fontWeight: 600 }}>
-                Productos preparados:
-              </p>
-              <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '14px' }}>
-                {o.items.map((it, idx) => (
-                  <li key={idx}>
-                    {it.productName} × <b>{it.recipesCount}</b> receta(s) ({it.yieldTotal}{' '}
-                    {it.yieldUnit})
-                  </li>
-                ))}
-              </ul>
-
-              {o.consumptions.length > 0 && (
-                <div style={{ marginTop: '8px' }}>
-                  <p className="m" style={{ fontSize: '12px', margin: '4px 0' }}>
-                    Insumos descontados: {o.consumptions.map(c => `${c.itemName} (${c.quantity} ${c.itemUnit})`).join(', ')}
-                  </p>
+              {calculation.hasShortage && (
+                <div className="general-error" style={{ marginTop: '0.85rem', flexDirection: 'column', gap: '0.45rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <IconAlert />
+                    <span>Faltan {calculation.shortageCount} insumo(s) en inventario para cubrir esta orden.</span>
+                  </div>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.825rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={force}
+                      onChange={e => setForce(e.target.checked)}
+                    />
+                    <span>Registrar igualmente (insumos faltantes quedarán en 0)</span>
+                  </label>
                 </div>
               )}
-            </div>
-          ))
-        )}
+
+              <div style={{ marginTop: '1rem' }}>
+                {canCreate ? (
+                  <button
+                    type="button"
+                    className="pri"
+                    onClick={handleSubmitOrder}
+                    disabled={submitting || (calculation.hasShortage && !force)}
+                    style={{ width: '100%', padding: '0.7rem' }}
+                  >
+                    <IconCheck />
+                    <span>{submitting ? 'Procesando orden...' : 'Registrar orden y descontar inventario'}</span>
+                  </button>
+                ) : (
+                  <p className="m" style={{ fontStyle: 'italic', fontSize: '0.85rem', margin: 0 }}>
+                    ℹ️ Permiso de solo consulta. Para registrar producción requieres 'orders:create'.
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+        </section>
       </div>
 
-      {/* Modal de confirmación para anular orden */}
+      {/* Historial de Órdenes */}
+      <section style={{ marginTop: '2rem' }}>
+        <div className="section-title">
+          <h3>
+            Historial de Órdenes
+            <span className="chip" style={{ fontSize: '0.75rem', padding: '0.15rem 0.55rem' }}>
+              {orders.length}
+            </span>
+          </h3>
+        </div>
+
+        {orders.length === 0 ? (
+          <div className="empty-state">
+            <p className="m" style={{ margin: 0 }}>Aún no se han registrado órdenes de producción.</p>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            {orders.map(o => (
+              <article key={o.id} className="card" style={{ marginBottom: 0 }}>
+                <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.65rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                    <span className="b a">
+                      📅 {o.date.split('-').reverse().join('/')}
+                    </span>
+                    {o.notes && <b style={{ fontSize: '0.95rem' }}>{o.notes}</b>}
+                  </div>
+
+                  {canUndo && (
+                    <button
+                      type="button"
+                      className="danger"
+                      style={{ fontSize: '0.8rem', padding: '0.35rem 0.7rem', minBlockSize: '30px' }}
+                      onClick={() => setOrderToUndo({ id: o.id, date: o.date })}
+                      title="Devolver las cantidades descontadas al inventario"
+                    >
+                      <IconRefresh size={14} />
+                      <span>Anular y devolver</span>
+                    </button>
+                  )}
+                </header>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginBottom: '0.5rem' }}>
+                  {o.items.map((it, idx) => (
+                    <span key={idx} className="chip" style={{ fontSize: '0.825rem' }}>
+                      <b>{it.productName}</b> × {it.recipesCount} receta(s) ({it.yieldTotal} {it.yieldUnit})
+                    </span>
+                  ))}
+                </div>
+
+                {o.consumptions.length > 0 && (
+                  <p className="m" style={{ fontSize: '0.785rem', margin: 0 }}>
+                    <b>Insumos descontados:</b>{' '}
+                    {o.consumptions.map(c => `${c.itemName} (${c.quantity.toLocaleString('es-BO')} ${c.itemUnit})`).join(' · ')}
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
       {orderToUndo && (
         <ConfirmModal
           title="Anular orden de producción"

@@ -3,6 +3,7 @@ import type { RoleDTO, CreateRoleFormData, UpdateRoleFormData } from '../types/i
 import { APP_PERMISSIONS, DEFAULT_USER_PERMISSIONS, ALL_ADMIN_PERMISSIONS } from '../types/index.js';
 import { createRoleSchema, updateRoleSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
+import { IconAdmin, IconAlert, IconClose } from './Icons.js';
 
 interface RoleModalProps {
   role?: RoleDTO | null;
@@ -28,7 +29,6 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Módulos para agrupar los permisos
   const modules = Array.from(new Set(APP_PERMISSIONS.filter(p => p.id !== 'admin:access').map(p => p.module)));
 
   const handleTogglePermission = (permId: string) => {
@@ -111,12 +111,30 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
 
   return (
     <div className="modal-overlay" {...backdropProps}>
-      <div className="box" style={{ maxWidth: '560px' }}>
-        <h3>
-          {isEditing ? `Editar Rol: ${role?.name}` : 'Crear Nuevo Rol (RBAC)'}
-        </h3>
+      <div className="box" style={{ maxWidth: '580px' }}>
+        <div className="modal-header">
+          <h3>
+            <IconAdmin size={19} />
+            <span>{isEditing ? `Editar Rol: ${role?.name}` : 'Crear Nuevo Rol (RBAC)'}</span>
+          </h3>
+          <button
+            type="button"
+            className="sec icon-only"
+            onClick={onClose}
+            disabled={saving}
+            aria-label="Cerrar"
+            style={{ border: 'none' }}
+          >
+            <IconClose />
+          </button>
+        </div>
 
-        {generalError && <div className="general-error">{generalError}</div>}
+        {generalError && (
+          <div className="general-error" role="alert">
+            <IconAlert />
+            <span>{generalError}</span>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit}>
           <label>
@@ -128,10 +146,11 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
               disabled={isSystemRole && role?.name === 'Administrador'}
               placeholder="Ej. Pastelero / Chef de Horno"
               style={{ borderColor: errors['name'] ? 'var(--rf)' : undefined }}
+              autoFocus
             />
             {errors['name'] && <span className="field-error">{errors['name']}</span>}
             {isSystemRole && role?.name === 'Administrador' && (
-              <span className="m" style={{ fontSize: '12px', marginTop: '2px' }}>
+              <span className="m" style={{ fontSize: '0.78rem', marginTop: '0.2rem', display: 'block' }}>
                 🔒 Rol protegido del sistema. Su nombre no se puede modificar.
               </span>
             )}
@@ -147,44 +166,63 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
             />
           </label>
 
-          {/* Permisos agrupados */}
-          <div style={{ marginTop: '16px', borderTop: '1px solid var(--bd)', paddingTop: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <b style={{ fontSize: '14px' }}>🛡️ Permisos que otorga este rol ({permissions.length})</b>
-              <div style={{ display: 'flex', gap: '4px' }}>
-                <button type="button" className="sec" style={{ fontSize: '11px', padding: '3px 7px' }} onClick={handleSelectStandard}>
+          <div style={{ marginTop: '1rem', borderTop: '1px solid var(--bd)', paddingTop: '0.85rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <b style={{ fontSize: '0.875rem' }}>Permisos que otorga ({permissions.length})</b>
+              <div style={{ display: 'flex', gap: '0.35rem' }}>
+                <button type="button" className="sec" style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem', minBlockSize: '26px' }} onClick={handleSelectStandard}>
                   Estándar
                 </button>
-                <button type="button" className="sec" style={{ fontSize: '11px', padding: '3px 7px' }} onClick={handleSelectAll}>
+                <button type="button" className="sec" style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem', minBlockSize: '26px' }} onClick={handleSelectAll}>
                   Todos
                 </button>
-                <button type="button" className="sec" style={{ fontSize: '11px', padding: '3px 7px' }} onClick={handleSelectNone}>
+                <button type="button" className="sec" style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem', minBlockSize: '26px' }} onClick={handleSelectNone}>
                   Ninguno
                 </button>
               </div>
             </div>
 
-            {errors['permissions'] && <span className="field-error" style={{ marginBottom: '8px' }}>{errors['permissions']}</span>}
+            {errors['permissions'] && (
+              <span className="field-error" style={{ marginBottom: '0.5rem' }}>
+                {errors['permissions']}
+              </span>
+            )}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '250px', overflowY: 'auto', paddingRight: '4px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxHeight: '260px', overflowY: 'auto', paddingRight: '4px' }}>
               {modules.map(moduleName => {
                 const modulePerms = APP_PERMISSIONS.filter(p => p.module === moduleName);
                 return (
-                  <div key={moduleName} style={{ background: 'var(--bg)', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--bd)' }}>
-                    <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--mu)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  <div
+                    key={moduleName}
+                    style={{
+                      background: 'var(--bg-subtle)',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--bd)'
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '0.725rem',
+                        fontWeight: 700,
+                        color: 'var(--mu)',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.05em'
+                      }}
+                    >
                       {moduleName}
                     </span>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.45rem' }}>
                       {modulePerms.map(perm => (
                         <label
                           key={perm.id}
                           style={{
                             display: 'flex',
                             alignItems: 'center',
-                            gap: '8px',
+                            gap: '0.5rem',
                             cursor: 'pointer',
                             margin: 0,
-                            fontSize: '13px',
+                            fontSize: '0.84rem',
                             fontWeight: 400
                           }}
                         >
@@ -194,7 +232,7 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
                             onChange={() => handleTogglePermission(perm.id)}
                             style={{ width: 'auto', margin: 0 }}
                           />
-                          {perm.label}
+                          <span>{perm.label}</span>
                         </label>
                       ))}
                     </div>
@@ -204,12 +242,12 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
             </div>
           </div>
 
-          <div className="row" style={{ marginTop: '20px' }}>
+          <div className="row" style={{ marginTop: '1.25rem' }}>
             <button type="button" className="sec" onClick={onClose} disabled={saving}>
               Cancelar
             </button>
             <button type="submit" className="pri" disabled={saving}>
-              {saving ? 'Guardando...' : (isEditing ? 'Actualizar rol' : 'Crear rol')}
+              {saving ? 'Guardando...' : isEditing ? 'Actualizar rol' : 'Crear rol'}
             </button>
           </div>
         </form>

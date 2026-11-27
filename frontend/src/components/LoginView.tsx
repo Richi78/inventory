@@ -1,11 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useId } from 'react';
 import { useAuth } from '../context/AuthContext.js';
 import { loginSchema } from '../validators/schemas.js';
+import { IconAlert, IconEye, IconEyeOff } from './Icons.js';
 
 export const LoginView: React.FC = () => {
   const { login } = useAuth();
-  const [email, setEmail] = useState('');
+  const identifierId = useId();
+  const passwordId = useId();
+
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -15,8 +20,7 @@ export const LoginView: React.FC = () => {
     setGeneralError(null);
     setErrors({});
 
-    // Validación con ZOD
-    const result = loginSchema.safeParse({ email, password });
+    const result = loginSchema.safeParse({ identifier, password });
     if (!result.success) {
       const fieldErrors: Record<string, string> = {};
       result.error.issues.forEach(issue => {
@@ -39,85 +43,105 @@ export const LoginView: React.FC = () => {
     }
   };
 
-  const fillCredentials = (userEmail: string, userPass: string) => {
-    setEmail(userEmail);
-    setPassword(userPass);
-    setErrors({});
-    setGeneralError(null);
-  };
-
   return (
     <div className="login-container">
       <div className="login-card">
         <div className="login-header">
-          <h1>🧁 Celiciosa</h1>
-          <p className="m">Sistema de Inventario del Taller</p>
+          <div className="login-emblem" aria-hidden="true">
+            🧁
+          </div>
+          <h1>Celiciosa</h1>
+          <p className="m" style={{ margin: 0, fontSize: '0.9rem' }}>
+            Sistema de Inventario y Producción del Taller
+          </p>
         </div>
 
-        {generalError && <div className="general-error">{generalError}</div>}
+        {generalError && (
+          <div className="general-error" role="alert">
+            <IconAlert />
+            <span>{generalError}</span>
+          </div>
+        )}
 
-        <form onSubmit={handleSubmit}>
-          <div style={{ marginBottom: '14px' }}>
-            <label style={{ display: 'block', marginBottom: '4px', fontWeight: 500 }}>
-              Correo electrónico
+        <form onSubmit={handleSubmit} noValidate>
+          <div style={{ marginBottom: '1rem' }}>
+            <label
+              htmlFor={identifierId}
+              style={{ display: 'block', marginBottom: '0.35rem', fontWeight: 600, fontSize: '0.85rem' }}
+            >
+              Correo electrónico o Nombre de usuario
             </label>
             <input
-              type="email"
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              placeholder="ejemplo@celiciosa.com"
-              style={{ width: '100%', borderColor: errors.email ? 'var(--rf)' : undefined }}
+              id={identifierId}
+              name="identifier"
+              type="text"
+              value={identifier}
+              onChange={e => {
+                setIdentifier(e.target.value);
+                if (errors.identifier) setErrors(prev => ({ ...prev, identifier: '' }));
+              }}
+              placeholder="admin@celiciosa.com o admin"
+              autoComplete="username"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              enterKeyHint="next"
+              aria-invalid={Boolean(errors.identifier)}
+              style={{ width: '100%', borderColor: errors.identifier ? 'var(--rf)' : undefined }}
               disabled={loading}
+              autoFocus
             />
-            {errors.email && <span className="field-error">{errors.email}</span>}
+            {errors.identifier && <span className="field-error">{errors.identifier}</span>}
           </div>
 
-          <div style={{ marginBottom: '18px' }}>
-            <label style={{ display: 'block', marginBottom: '4px', fontWeight: 500 }}>
+          <div style={{ marginBottom: '1.35rem' }}>
+            <label
+              htmlFor={passwordId}
+              style={{ display: 'block', marginBottom: '0.35rem', fontWeight: 600, fontSize: '0.85rem' }}
+            >
               Contraseña
             </label>
-            <input
-              type="password"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              placeholder="••••••••"
-              style={{ width: '100%', borderColor: errors.password ? 'var(--rf)' : undefined }}
-              disabled={loading}
-            />
+            <div className="password-wrapper">
+              <input
+                id={passwordId}
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={e => {
+                  setPassword(e.target.value);
+                  if (errors.password) setErrors(prev => ({ ...prev, password: '' }));
+                }}
+                placeholder="••••••••"
+                autoComplete="current-password"
+                enterKeyHint="done"
+                aria-invalid={Boolean(errors.password)}
+                style={{ borderColor: errors.password ? 'var(--rf)' : undefined }}
+                disabled={loading}
+              />
+              <button
+                type="button"
+                className="password-toggle-btn"
+                onClick={() => setShowPassword(prev => !prev)}
+                aria-pressed={showPassword}
+                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                disabled={loading}
+              >
+                {showPassword ? <IconEyeOff /> : <IconEye />}
+              </button>
+            </div>
             {errors.password && <span className="field-error">{errors.password}</span>}
           </div>
 
           <button
             type="submit"
             className="pri"
-            style={{ width: '100%', padding: '10px' }}
+            style={{ width: '100%', padding: '0.68rem', fontSize: '0.95rem' }}
             disabled={loading}
           >
             {loading ? 'Iniciando sesión...' : 'Ingresar al sistema'}
           </button>
         </form>
-
-        <div className="quick-logins">
-          <p>Acceso rápido para demostración RBAC:</p>
-          <div className="quick-btn-group">
-            <button
-              type="button"
-              className="sec"
-              onClick={() => fillCredentials('admin@celiciosa.com', 'Admin123!')}
-              title="Rol: admin (permisos totales)"
-            >
-              👑 Administrador
-            </button>
-            <button
-              type="button"
-              className="sec"
-              onClick={() => fillCredentials('usuario@celiciosa.com', 'User123!')}
-              title="Rol: user (permisos de stock)"
-            >
-              👤 Usuario / Cocina
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );

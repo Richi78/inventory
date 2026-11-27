@@ -50,10 +50,12 @@ export interface UpdateRoleFormData {
 export interface UserPayload {
   id: string;
   email: string;
+  username: string;
   name: string;
+  mustChangePassword: boolean;
   role: UserRole;
-  roleId?: string | null;
-  roleName?: string;
+  roleIds: string[];
+  roleNames: string[];
   permissions: string[];
 }
 
@@ -61,9 +63,11 @@ export interface UserDetail {
   id: string;
   name: string;
   email: string;
+  username: string;
+  mustChangePassword: boolean;
   role: UserRole;
-  roleId?: string | null;
-  roleName?: string;
+  roleIds: string[];
+  roleNames: string[];
   permissions: string[];
   createdAt: string;
   updatedAt: string;
@@ -78,19 +82,27 @@ export interface AppPermission {
 export interface CreateUserFormData {
   name: string;
   email: string;
-  password: string;
+  username: string;
+  password?: string;
   role?: UserRole;
-  roleId?: string;
+  roleIds: string[];
   permissions?: string[];
 }
 
 export interface UpdateUserFormData {
   name: string;
   email: string;
+  username?: string;
   password?: string;
+  mustChangePassword?: boolean;
   role?: UserRole;
-  roleId?: string;
+  roleIds?: string[];
   permissions?: string[];
+}
+
+export interface ChangePasswordFormData {
+  newPassword: string;
+  confirmPassword: string;
 }
 
 export type InventoryCategory = 'Ingrediente' | 'Material' | 'Limpieza' | 'Otros';
