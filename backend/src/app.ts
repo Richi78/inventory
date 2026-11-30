@@ -1,5 +1,6 @@
 import express, { Express } from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import authRoutes from './routes/auth.routes.js';
 import healthRoutes from './routes/health.routes.js';
 import inventoryRoutes from './routes/inventory.routes.js';
@@ -11,6 +12,12 @@ import { errorHandler } from './middleware/errorHandler.js';
 
 export function createApp(): Express {
   const app = express();
+
+  // Confiar en el primer proxy (necesario para cookies Secure y rate-limit detrás de HTTPS/Render/Railway/Nginx)
+  app.set('trust proxy', 1);
+
+  // Cabeceras de seguridad HTTP
+  app.use(helmet());
 
   // Configuración de CORS (permite cookies HttpOnly desde el frontend)
   const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';

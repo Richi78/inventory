@@ -48,17 +48,6 @@ const server = app.listen(0, async () => {
     if (!adminLoginByUsernameRes.ok) throw new Error(adminDataByUsername.error || 'Fallo login admin con username');
     console.log(`[TEST] Login Admin con USERNAME ('admin'): OK (${adminDataByUsername.data.user.email})`);
 
-    // 1c. Iniciar sesión como Operador usando USERNAME ('operador')
-    const operatorLoginByUsernameRes = await fetch(`${baseUrl}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier: 'operador', password: 'User123!' })
-    });
-    const operatorDataByUsername = await operatorLoginByUsernameRes.json();
-    if (!operatorLoginByUsernameRes.ok) throw new Error(operatorDataByUsername.error || 'Fallo login operador con username');
-    const operatorCookie = extractAuthCookie(operatorLoginByUsernameRes);
-    console.log(`[TEST] Login Operador con USERNAME ('operador'): OK (${operatorDataByUsername.data.user.name})`);
-
     // 2. Crear roles temporales aislados para pruebas RBAC (para no depender de cambios en roles existentes)
     const testOpRoleRes = await fetch(`${baseUrl}/api/auth/roles`, {
       method: 'POST',
@@ -136,6 +125,11 @@ const server = app.listen(0, async () => {
     });
     console.log(`[TEST] Acción de Operador (ajuste stock): Status ${adjustRes.status} (esperado 200)`);
     if (!adjustRes.ok) throw new Error(`Falló ajuste de stock con status ${adjustRes.status}`);
+    await fetch(`${baseUrl}/api/items/item-1/adjust`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ type: 'out', amount: 50, reason: 'Revertir prueba multi-rol' })
+    });
 
     // Laura también tiene 'products:manage' (por Pastelero) -> debe poder crear productos (no 403)
     const prodRes = await fetch(`${baseUrl}/api/products`, {
@@ -370,6 +364,14 @@ const server = app.listen(0, async () => {
     console.log(`[TEST] Contraseña cambiada con éxito. mustChangePassword: ${changeValidData.data.user.mustChangePassword} (esperado false)`);
     if (changeValidData.data.user.mustChangePassword) throw new Error('mustChangePassword debería ser false tras actualizarla');
 
+    // Verificar que la cookie anterior (antes de cambiar contraseña) quedó revocada en servidor
+    const oldCookieMeRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: carlosCookie }
+    });
+    if (oldCookieMeRes.status !== 401) {
+      throw new Error(`Cookie antigua tras change-password debería devolver 401, devolvió ${oldCookieMeRes.status}`);
+    }
+
     // 8e. Verificar que el password viejo (username) ya NO funciona
     const oldLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -387,7 +389,38 @@ const server = app.listen(0, async () => {
     });
     const newLoginData = await newLoginRes.json();
     if (!newLoginRes.ok) throw new Error(newLoginData.error || 'Fallo login con nueva clave');
+    const carlosNewCookie = extractAuthCookie(newLoginRes);
     console.log(`[TEST] Login exitoso con nueva clave. mustChangePassword: ${newLoginData.data.user.mustChangePassword}`);
+
+    // 8f-1. Verificar que POST /api/auth/logout limpia la cookie Y revoca el JWT en servidor
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Cookie: carlosNewCookie }
+    });
+    const logoutCookies =
+      typeof logoutRes.headers.getSetCookie === 'function'
+        ? logoutRes.headers.getSetCookie()
+        : [logoutRes.headers.get('set-cookie')].filter(Boolean);
+    if (!logoutRes.ok || !logoutCookies.some(c => c.startsWith('inventory_token=;'))) {
+      throw new Error('POST /api/auth/logout no limpió la cookie inventory_token');
+    }
+    const revokedAfterLogoutRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Cookie: carlosNewCookie }
+    });
+    if (revokedAfterLogoutRes.status !== 401) {
+      throw new Error(`Token tras logout debería ser rechazado con 401, devolvió ${revokedAfterLogoutRes.status}`);
+    }
+    console.log('[TEST] POST /api/auth/logout limpia la cookie HttpOnly y revoca el token en servidor.');
+
+    // Verificar que POST /api/auth/register no es accesible sin ser Admin
+    const publicRegRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Intruso', email: 'intruso@celiciosa.com', username: 'intruso' })
+    });
+    if (publicRegRes.status !== 401) {
+      throw new Error(`POST /api/auth/register sin autenticación debe devolver 401, devolvió ${publicRegRes.status}`);
+    }
 
     // 8g. El Administrador reinicia la contraseña de Carlos
     const resetRes = await fetch(`${baseUrl}/api/auth/users/${carlosUser.id}/reset-password`, {
@@ -424,31 +457,27 @@ const server = app.listen(0, async () => {
     });
     console.log(`[TEST] Limpieza de usuario Carlos y roles temporales completada.`);
 
-    // 8j. Verificar POST /api/auth/logout limpia la cookie HttpOnly
-    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
-      method: 'POST',
-      headers: { Cookie: adminCookie }
-    });
-    const logoutCookies =
-      typeof logoutRes.headers.getSetCookie === 'function'
-        ? logoutRes.headers.getSetCookie()
-        : [logoutRes.headers.get('set-cookie')].filter(Boolean);
-    if (!logoutRes.ok || !logoutCookies.some(c => c.startsWith('inventory_token=;'))) {
-      throw new Error('POST /api/auth/logout no limpió la cookie inventory_token');
-    }
-    console.log('[TEST] POST /api/auth/logout limpia la cookie HttpOnly correctamente.');
-
     // =========================================================================
     // 9. PRUEBA DE ORDEN DEL DÍA: MEDIAS RECETAS, DESCUENTO AL INVENTARIO, CONSUMO POR DÍA Y PAGINACIÓN
     // =========================================================================
     console.log('\n--- PRUEBA: HORNEADO POR FRACCIONES, DESCUENTO DE STOCK Y RESUMEN DIARIO PAGINADO ---');
-    const itemBeforeRes = await fetch(`${baseUrl}/api/items/item-1`, {
-      headers: { Cookie: adminCookie }
+    // Crear insumo temporal con stock 500 para no depender ni alterar el inventario real
+    const testItemRes = await fetch(`${baseUrl}/api/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        name: `Insumo Test ${Date.now()}`,
+        category: 'Ingrediente',
+        quantity: 500,
+        unit: 'g',
+        minThreshold: 50,
+        maxThreshold: 300
+      })
     });
-    const itemBefore = (await itemBeforeRes.json()).data;
-    const initialQty = itemBefore.quantity;
+    const testItem = (await testItemRes.json()).data;
+    const initialQty = testItem.quantity;
 
-    // Crear producto de prueba que usa 100 unidades de item-1 por receta completa
+    // Crear producto de prueba que usa 100 unidades de testItem por receta completa
     const testProdRes = await fetch(`${baseUrl}/api/products`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
@@ -456,7 +485,7 @@ const server = app.listen(0, async () => {
         name: `Panecillos Test ${Date.now()}`,
         yieldQuantity: 20,
         yieldUnit: 'piezas',
-        ingredients: [{ itemId: 'item-1', quantity: 100 }]
+        ingredients: [{ itemId: testItem.id, quantity: 100 }]
       })
     });
     const testProd = (await testProdRes.json()).data;
@@ -522,7 +551,7 @@ const server = app.listen(0, async () => {
     }
 
     // Verificar que del inventario se restaron exactamente 50 + 25 + 100 = 175
-    const itemAfterRes = await fetch(`${baseUrl}/api/items/item-1`, {
+    const itemAfterRes = await fetch(`${baseUrl}/api/items/${testItem.id}`, {
       headers: { Cookie: adminCookie }
     });
     const itemAfter = (await itemAfterRes.json()).data;
@@ -610,7 +639,7 @@ const server = app.listen(0, async () => {
       throw new Error(`Se esperaba status 400 para rango invertido en /api/orders/report, llegó ${badReportRes.status}`);
     }
 
-    // RBAC de 'production:view': Operador (solo orders:view) recibe 403; usuario con 'production:view' recibe 200
+    // RBAC de 'production:view': usuario con solo orders:view recibe 403; al darle 'production:view' recibe 200; al revocar recibe 403
     const permsListRes = await fetch(`${baseUrl}/api/auth/permissions`, {
       headers: { Cookie: adminCookie }
     });
@@ -619,19 +648,12 @@ const server = app.listen(0, async () => {
       throw new Error('Falta el permiso production:view en /api/auth/permissions');
     }
 
-    const opDeniedReportRes = await fetch(`${baseUrl}/api/orders/report?fromDate=${testDate1}&toDate=${testDate2}`, {
-      headers: { Cookie: operatorCookie }
-    });
-    if (opDeniedReportRes.status !== 403) {
-      throw new Error(`Operador sin production:view debería recibir 403, recibió ${opDeniedReportRes.status}`);
-    }
-
     const repRoleRes = await fetch(`${baseUrl}/api/auth/roles`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         name: `TestProduccion_${Date.now()}`,
-        permissions: ['production:view']
+        permissions: ['orders:view']
       })
     });
     const repRole = (await repRoleRes.json()).data;
@@ -656,6 +678,19 @@ const server = app.listen(0, async () => {
       body: JSON.stringify({ identifier: repUserUsername, password: 'Password123!' })
     });
     const repCookie = extractAuthCookie(repLoginRes);
+
+    const opDeniedReportRes = await fetch(`${baseUrl}/api/orders/report?fromDate=${testDate1}&toDate=${testDate2}`, {
+      headers: { Cookie: repCookie }
+    });
+    if (opDeniedReportRes.status !== 403) {
+      throw new Error(`Usuario con solo orders:view debería recibir 403 en /api/orders/report, recibió ${opDeniedReportRes.status}`);
+    }
+
+    await fetch(`${baseUrl}/api/auth/roles/${repRole.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ permissions: ['orders:view', 'production:view'] })
+    });
 
     const repAllowedRes = await fetch(`${baseUrl}/api/orders/report?fromDate=${testDate1}&toDate=${testDate2}`, {
       headers: { Cookie: repCookie }
@@ -692,7 +727,7 @@ const server = app.listen(0, async () => {
     await fetch(`${baseUrl}/api/orders/${ord3.id}/undo`, { method: 'DELETE', headers: { Cookie: adminCookie } });
     await fetch(`${baseUrl}/api/products/${testProd.id}`, { method: 'DELETE', headers: { Cookie: adminCookie } });
 
-    const itemRestoredRes = await fetch(`${baseUrl}/api/items/item-1`, {
+    const itemRestoredRes = await fetch(`${baseUrl}/api/items/${testItem.id}`, {
       headers: { Cookie: adminCookie }
     });
     const itemRestored = (await itemRestoredRes.json()).data;
@@ -700,6 +735,7 @@ const server = app.listen(0, async () => {
     if (Math.abs(itemRestored.quantity - initialQty) > 0.01) {
       throw new Error(`El stock restaurado no coincide: esperado ${initialQty}, obtenido ${itemRestored.quantity}`);
     }
+    await fetch(`${baseUrl}/api/items/${testItem.id}`, { method: 'DELETE', headers: { Cookie: adminCookie } });
 
     console.log('\n✅ ¡Todas las pruebas de RBAC, SEGURIDAD, COOKIES HTTPONLY, HORNEADO FRACCIONADO, CONSUMO DIARIO Y PAGINACIÓN pasaron exitosamente!');
   } catch (err) {

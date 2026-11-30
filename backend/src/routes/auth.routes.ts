@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { authController } from '../controllers/auth.controller.js';
 import { authenticateToken, requireRole } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
@@ -13,14 +14,35 @@ import {
 
 const router = Router();
 
-// Iniciar sesión
-router.post('/login', validateBody(loginSchema), (req, res, next) => authController.login(req, res, next));
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 15 : 100,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: 'Demasiados intentos de inicio de sesión. Intenta nuevamente en unos minutos.'
+  }
+});
 
-// Cerrar sesión (elimina cookie HttpOnly)
-router.post('/logout', (req, res) => authController.logout(req, res));
+// Iniciar sesión (protegido contra fuerza bruta)
+router.post('/login', loginLimiter, validateBody(loginSchema), (req, res, next) =>
+  authController.login(req, res, next)
+);
 
-// Registro inicial
-router.post('/register', validateBody(registerSchema), (req, res, next) => authController.register(req, res, next));
+// Cerrar sesión (revoca sesiones en servidor y elimina cookie HttpOnly)
+router.post('/logout', (req, res) => {
+  void authController.logout(req, res);
+});
+
+// Registro de usuarios (restringido solo a Administrador para evitar altas públicas)
+router.post(
+  '/register',
+  authenticateToken,
+  requireRole('admin'),
+  validateBody(registerSchema),
+  (req, res, next) => authController.register(req, res, next)
+);
 
 // Obtener datos del usuario actual autenticado
 router.get('/me', authenticateToken, (req, res, next) => authController.me(req, res, next));

@@ -23,12 +23,16 @@ function extractCookieToken(cookieHeader: string | undefined): string | null {
   return null;
 }
 
-export async function authenticateToken(req: Request, res: Response, next: NextFunction): Promise<void> {
+export function extractRequestToken(req: Request): string | null {
   const authHeader = req.headers['authorization'];
   const bearerToken =
     authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
   const cookieToken = extractCookieToken(req.headers.cookie);
-  const token = bearerToken || cookieToken;
+  return bearerToken || cookieToken;
+}
+
+export async function authenticateToken(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const token = extractRequestToken(req);
 
   if (!token) {
     res.status(401).json({
@@ -40,10 +44,10 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
 
   try {
     const payload = authService.verifyToken(token);
-    // Cargar roles y permisos en tiempo real desde la base de datos (para reflejar cambios RBAC al instante)
-    const freshUser = await authService.findById(payload.id);
+    // Cargar roles, permisos y tokenVersion en tiempo real desde la base de datos
+    const session = await authService.getAuthSessionUser(payload.id);
 
-    if (!freshUser) {
+    if (!session) {
       res.status(401).json({
         success: false,
         error: 'Sesión inválida: Tu cuenta de usuario ya no existe'
@@ -51,7 +55,15 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
       return;
     }
 
-    req.user = freshUser;
+    if ((payload.tv ?? 0) !== session.tokenVersion) {
+      res.status(401).json({
+        success: false,
+        error: 'Sesión revocada o expirada. Inicia sesión nuevamente.'
+      });
+      return;
+    }
+
+    req.user = session.user;
     next();
   } catch (error) {
     res.status(401).json({

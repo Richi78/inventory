@@ -55,6 +55,7 @@ export interface User {
   username: string;
   passwordHash: string;
   mustChangePassword: boolean;
+  tokenVersion?: number;
   role: UserRole;
   roleIds: string[];
   roleNames: string[];

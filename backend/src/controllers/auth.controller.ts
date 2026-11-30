@@ -1,15 +1,20 @@
 import { Request, Response, NextFunction, CookieOptions } from 'express';
 import { authService } from '../services/auth.service.js';
 import { APP_PERMISSIONS } from '../types/auth.js';
-import { AUTH_COOKIE_NAME } from '../middleware/auth.js';
+import { AUTH_COOKIE_NAME, extractRequestToken } from '../middleware/auth.js';
 
 const AUTH_COOKIE_MAX_AGE_MS = 8 * 60 * 60 * 1000; // 8 horas (igual al TTL del JWT)
 
 function getAuthCookieOptions(): CookieOptions {
+  const sameSiteEnv = (process.env.COOKIE_SAME_SITE || 'lax').toLowerCase();
+  const sameSite: 'lax' | 'strict' | 'none' =
+    sameSiteEnv === 'none' ? 'none' : sameSiteEnv === 'strict' ? 'strict' : 'lax';
+  const secure = sameSite === 'none' || process.env.NODE_ENV === 'production';
+
   return {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    sameSite,
+    secure,
     path: '/',
     maxAge: AUTH_COOKIE_MAX_AGE_MS
   };
@@ -53,7 +58,17 @@ export class AuthController {
     }
   }
 
-  public logout(_req: Request, res: Response): void {
+  public async logout(req: Request, res: Response): Promise<void> {
+    const token = extractRequestToken(req);
+    if (token) {
+      try {
+        const payload = authService.verifyToken(token);
+        await authService.revokeUserSessions(payload.id);
+      } catch {
+        // Ignorar tokens inválidos o ya expirados al cerrar sesión
+      }
+    }
+
     const { maxAge: _maxAge, ...clearOptions } = getAuthCookieOptions();
     res.clearCookie(AUTH_COOKIE_NAME, clearOptions);
     res.json({

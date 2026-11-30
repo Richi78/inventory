@@ -16,7 +16,16 @@ import {
 import { seedRoles, seedUsers } from '../data/seedUsers.js';
 import { getPrisma } from '../db/index.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'super-secreto-celiciosa-jwt-key-2026';
+function resolveJwtSecret(): string {
+  const envSecret = process.env.JWT_SECRET?.trim();
+  if (envSecret) return envSecret;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET es obligatorio en producción');
+  }
+  return 'super-secreto-celiciosa-jwt-key-2026';
+}
+
+const JWT_SECRET = resolveJwtSecret();
 const JWT_EXPIRES_IN = '8h';
 
 class AuthService {
@@ -28,22 +37,23 @@ class AuthService {
       this.memoryRoles.set(r.id, { ...r });
     }
     for (const u of seedUsers) {
-      this.memoryUsers.set(u.id, { ...u });
+      this.memoryUsers.set(u.id, { ...u, tokenVersion: u.tokenVersion ?? 0 });
     }
   }
 
-  public generateToken(user: Pick<UserPayload, 'id'>): string {
+  public generateToken(user: { id: string; tokenVersion?: number }): string {
     return jwt.sign(
       {
-        id: user.id
+        id: user.id,
+        tv: user.tokenVersion ?? 0
       },
       JWT_SECRET,
       { expiresIn: JWT_EXPIRES_IN }
     );
   }
 
-  public verifyToken(token: string): { id: string } {
-    return jwt.verify(token, JWT_SECRET) as { id: string };
+  public verifyToken(token: string): { id: string; tv?: number } {
+    return jwt.verify(token, JWT_SECRET) as { id: string; tv?: number };
   }
 
   // ==========================================
@@ -370,7 +380,7 @@ class AuthService {
         permissions: accumulatedPermissions
       };
 
-      const token = this.generateToken(userPayload);
+      const token = this.generateToken({ id: created.id, tokenVersion: created.tokenVersion });
       return { user: userPayload, token };
     }
 
@@ -399,6 +409,7 @@ class AuthService {
       username,
       passwordHash,
       mustChangePassword,
+      tokenVersion: 0,
       role: isUserAdmin ? 'admin' : 'user',
       roleIds: matchedRoles.map(r => r.id),
       roleNames: matchedRoles.map(r => r.name),
@@ -421,7 +432,7 @@ class AuthService {
       permissions: newUser.permissions
     };
 
-    const token = this.generateToken(userPayload);
+    const token = this.generateToken({ id: newUser.id, tokenVersion: newUser.tokenVersion });
     return { user: userPayload, token };
   }
 
@@ -469,7 +480,7 @@ class AuthService {
         permissions: accumulatedPermissions
       };
 
-      const token = this.generateToken(userPayload);
+      const token = this.generateToken({ id: user.id, tokenVersion: user.tokenVersion });
       return { user: userPayload, token };
     }
 
@@ -505,11 +516,18 @@ class AuthService {
       permissions: accumulatedPermissions
     };
 
-    const token = this.generateToken(userPayload);
+    const token = this.generateToken({ id: user.id, tokenVersion: user.tokenVersion });
     return { user: userPayload, token };
   }
 
   public async findById(id: string): Promise<UserPayload | undefined> {
+    const session = await this.getAuthSessionUser(id);
+    return session?.user;
+  }
+
+  public async getAuthSessionUser(
+    id: string
+  ): Promise<{ user: UserPayload; tokenVersion: number } | undefined> {
     const prisma = getPrisma();
 
     if (prisma) {
@@ -525,15 +543,18 @@ class AuthService {
         : Array.from(new Set(user.roles.flatMap(r => r.permissions || [])));
 
       return {
-        id: user.id,
-        email: user.email,
-        username: user.username,
-        name: user.name,
-        mustChangePassword: Boolean(user.mustChangePassword),
-        role: isUserAdmin ? 'admin' : 'user',
-        roleIds: user.roles.map(r => r.id),
-        roleNames: user.roles.map(r => r.name),
-        permissions: accumulatedPermissions
+        user: {
+          id: user.id,
+          email: user.email,
+          username: user.username,
+          name: user.name,
+          mustChangePassword: Boolean(user.mustChangePassword),
+          role: isUserAdmin ? 'admin' : 'user',
+          roleIds: user.roles.map(r => r.id),
+          roleNames: user.roles.map(r => r.name),
+          permissions: accumulatedPermissions
+        },
+        tokenVersion: user.tokenVersion ?? 0
       };
     }
 
@@ -546,16 +567,37 @@ class AuthService {
       : Array.from(new Set(matchedRoles.flatMap(r => r.permissions)));
 
     return {
-      id: user.id,
-      email: user.email,
-      username: user.username,
-      name: user.name,
-      mustChangePassword: Boolean(user.mustChangePassword),
-      role: isUserAdmin ? 'admin' : 'user',
-      roleIds: matchedRoles.map(r => r.id),
-      roleNames: matchedRoles.map(r => r.name),
-      permissions: accumulatedPermissions
+      user: {
+        id: user.id,
+        email: user.email,
+        username: user.username,
+        name: user.name,
+        mustChangePassword: Boolean(user.mustChangePassword),
+        role: isUserAdmin ? 'admin' : 'user',
+        roleIds: matchedRoles.map(r => r.id),
+        roleNames: matchedRoles.map(r => r.name),
+        permissions: accumulatedPermissions
+      },
+      tokenVersion: user.tokenVersion ?? 0
     };
+  }
+
+  public async revokeUserSessions(id: string): Promise<void> {
+    const prisma = getPrisma();
+    if (prisma) {
+      await prisma.user.updateMany({
+        where: { id },
+        data: { tokenVersion: { increment: 1 } }
+      });
+      return;
+    }
+
+    const user = this.memoryUsers.get(id);
+    if (user) {
+      user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+      user.updatedAt = new Date().toISOString();
+      this.memoryUsers.set(id, user);
+    }
   }
 
   public async getAll(): Promise<Array<UserPayload & { createdAt: string; updatedAt: string }>> {
@@ -786,7 +828,8 @@ class AuthService {
         where: { id },
         data: {
           passwordHash: newPasswordHash,
-          mustChangePassword: true
+          mustChangePassword: true,
+          tokenVersion: { increment: 1 }
         },
         include: { roles: true }
       });
@@ -814,6 +857,7 @@ class AuthService {
 
     user.passwordHash = await bcrypt.hash(user.username, 10);
     user.mustChangePassword = true;
+    user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     user.updatedAt = new Date().toISOString();
     this.memoryUsers.set(id, user);
 
@@ -866,7 +910,8 @@ class AuthService {
         where: { id: userId },
         data: {
           passwordHash,
-          mustChangePassword: false
+          mustChangePassword: false,
+          tokenVersion: { increment: 1 }
         },
         include: { roles: true }
       });
@@ -888,7 +933,7 @@ class AuthService {
         permissions: accumulatedPermissions
       };
 
-      const token = this.generateToken(userPayload);
+      const token = this.generateToken({ id: updated.id, tokenVersion: updated.tokenVersion });
       return { user: userPayload, token };
     }
 
@@ -910,6 +955,7 @@ class AuthService {
 
     user.passwordHash = await bcrypt.hash(newPassword, 10);
     user.mustChangePassword = false;
+    user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     user.updatedAt = new Date().toISOString();
     this.memoryUsers.set(userId, user);
 
@@ -928,10 +974,10 @@ class AuthService {
       role: user.role,
       roleIds: user.roleIds,
       roleNames: user.roleNames,
-      permissions: user.permissions
+      permissions: accumulatedPermissions
     };
 
-    const token = this.generateToken(userPayload);
+    const token = this.generateToken({ id: user.id, tokenVersion: user.tokenVersion });
     return { user: userPayload, token };
   }
 

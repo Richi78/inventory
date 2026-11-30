@@ -162,7 +162,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (document.visibilityState === 'visible') {
         void syncUserFromServer(true);
       }
-    }, 8000);
+    }, 45000);
 
     return () => {
       window.removeEventListener('auth:permissions-stale', handleStale);

@@ -19,6 +19,9 @@ let prismaInstance: PrismaClient | null = null;
 
 export function getPrisma(): PrismaClient | null {
   if (!isDatabaseConfigured()) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('DATABASE_URL no está configurada o no es válida en producción.');
+    }
     return null;
   }
 

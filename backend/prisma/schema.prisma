@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model Role {
@@ -27,6 +28,7 @@ model User {
   username           String            @unique
   passwordHash       String            @map("password_hash")
   mustChangePassword Boolean           @default(false) @map("must_change_password")
+  tokenVersion       Int               @default(0) @map("token_version")
   role               String            @default("user") // "admin" | "user"
   roles              Role[]
   permissions        String[]          @default([])
@@ -106,6 +108,7 @@ model ProductionOrder {
   items         ProductionOrderItem[]
   consumptions  ProductionOrderConsumption[]
 
+  @@index([date])
   @@map("production_orders")
 }
 
