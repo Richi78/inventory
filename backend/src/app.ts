@@ -1,6 +1,6 @@
 import express, { Express } from 'express';
 import cors from 'cors';
-import helmet from 'helmet';
+import * as helmetModule from 'helmet';
 import authRoutes from './routes/auth.routes.js';
 import healthRoutes from './routes/health.routes.js';
 import inventoryRoutes from './routes/inventory.routes.js';
@@ -17,7 +17,12 @@ export function createApp(): Express {
   app.set('trust proxy', 1);
 
   // Cabeceras de seguridad HTTP
-  app.use(helmet());
+  const helmetCandidate = helmetModule as unknown;
+  const helmetMiddleware =
+    typeof helmetCandidate === 'function'
+      ? (helmetCandidate as typeof helmetModule.default)
+      : helmetModule.default;
+  app.use(helmetMiddleware());
 
   // Configuración de CORS (permite cookies HttpOnly desde el frontend)
   const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
@@ -66,3 +71,5 @@ export function createApp(): Express {
 
   return app;
 }
+
+export default createApp();
