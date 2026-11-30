@@ -1,4 +1,4 @@
-import express, { Express } from 'express';
+import express, { Express, RequestHandler } from 'express';
 import cors from 'cors';
 import * as helmetModule from 'helmet';
 import authRoutes from './routes/auth.routes.js';
@@ -17,11 +17,10 @@ export function createApp(): Express {
   app.set('trust proxy', 1);
 
   // Cabeceras de seguridad HTTP
-  const helmetCandidate = helmetModule as unknown;
-  const helmetMiddleware =
-    typeof helmetCandidate === 'function'
-      ? (helmetCandidate as typeof helmetModule.default)
-      : helmetModule.default;
+  const helmetRaw = helmetModule as unknown as
+    | (() => RequestHandler)
+    | { default: () => RequestHandler };
+  const helmetMiddleware = typeof helmetRaw === 'function' ? helmetRaw : helmetRaw.default;
   app.use(helmetMiddleware());
 
   // Configuración de CORS (permite cookies HttpOnly desde el frontend)
