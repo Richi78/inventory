@@ -60,18 +60,18 @@ export const seedUsers: User[] = [
     createdAt: now,
     updatedAt: now
   },
-  {
-    id: 'user-staff-1',
-    name: 'Operador de Cocina',
-    email: 'usuario@celiciosa.com',
-    username: 'operador',
-    passwordHash: bcrypt.hashSync('User123!', 10),
-    mustChangePassword: false,
-    role: 'user',
-    roleIds: ['role-operator'],
-    roleNames: ['Operador de Taller'],
-    permissions: [...DEFAULT_USER_PERMISSIONS],
-    createdAt: now,
-    updatedAt: now
-  }
+  // {
+  //   id: 'user-staff-1',
+  //   name: '',
+  //   email: 'usuario@celiciosa.com',
+  //   username: 'operador',
+  //   passwordHash: bcrypt.hashSync('User123!', 10),
+  //   mustChangePassword: false,
+  //   role: 'user',
+  //   roleIds: ['role-operator'],
+  //   roleNames: ['Operador de Taller'],
+  //   permissions: [...DEFAULT_USER_PERMISSIONS],
+  //   createdAt: now,
+  //   updatedAt: now
+  // }
 ];

@@ -4,6 +4,7 @@ import {
   IconInventory,
   IconRecipes,
   IconOrders,
+  IconReport,
   IconAdmin,
   IconLogout,
   IconSun,
@@ -11,7 +12,7 @@ import {
   IconMenu
 } from './Icons.js';
 
-export type ActiveTab = 'inv' | 'prod' | 'ord' | 'admin';
+export type ActiveTab = 'inv' | 'prod' | 'ord' | 'rep' | 'admin';
 
 interface NavbarProps {
   activeTab: ActiveTab;
@@ -38,7 +39,6 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
   const { user, isAdmin, hasPermission, logout } = useAuth();
   const [renderedScheme, setRenderedScheme] = useState<'light' | 'dark'>(() => getEffectiveScheme());
   const [isWide, setIsWide] = useState(true);
-  const [isMeasuring, setIsMeasuring] = useState(false);
   const [fallbackOpen, setFallbackOpen] = useState(false);
 
   const navMenuId = useId();
@@ -46,6 +46,8 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
   const innerRef = useRef<HTMLDivElement>(null);
   const navMenuRef = useRef<HTMLDivElement>(null);
   const failedAtWidthRef = useRef<number>(0);
+
+  const permissionsKey = (user?.permissions ?? []).join(',');
 
   const supportsPopover =
     typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
@@ -83,7 +85,6 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
 
     const wasOpen = supportsPopover && navEl.matches(':popover-open');
 
-    setIsMeasuring(true);
     header.classList.add('is-measuring', 'is-wide');
     if (supportsPopover) {
       navEl.removeAttribute('popover');
@@ -102,16 +103,17 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
 
     requestAnimationFrame(() => {
       header.classList.remove('is-measuring');
-      setIsMeasuring(false);
     });
   }, [supportsPopover, syncPopoverState]);
 
   useLayoutEffect(() => {
+    failedAtWidthRef.current = 0;
     measureLayout();
-  }, [measureLayout, user?.id, user?.name, isAdmin]);
+  }, [measureLayout, user?.id, user?.name, user?.role, isAdmin, permissionsKey]);
 
   useEffect(() => {
     const header = headerRef.current;
+    const navEl = navMenuRef.current;
     if (!header) return;
 
     const observer = new ResizeObserver(() => {
@@ -121,6 +123,9 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
     });
 
     observer.observe(header);
+    if (navEl) {
+      observer.observe(navEl);
+    }
     document.fonts?.ready.then(() => {
       measureLayout();
     });
@@ -187,7 +192,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
   return (
     <header
       ref={headerRef}
-      className={`navbar site-header${isWide ? ' is-wide' : ''}${isMeasuring ? ' is-measuring' : ''}`}
+      className={`navbar site-header${isWide ? ' is-wide' : ''}`}
     >
       <div ref={innerRef} className="navbar-inner">
         <div className="brand-lockup">
@@ -253,6 +258,18 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
                 >
                   <IconOrders size={16} />
                   <span>Orden del día</span>
+                </button>
+              )}
+
+              {hasPermission('production:view') && (
+                <button
+                  type="button"
+                  className="nav-tab"
+                  aria-current={activeTab === 'rep' ? 'page' : undefined}
+                  onClick={() => handleSelectNavTab('rep')}
+                >
+                  <IconReport size={16} />
+                  <span>Producción</span>
                 </button>
               )}
 

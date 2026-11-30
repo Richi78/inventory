@@ -163,6 +163,41 @@ export class ProductsController {
     }
   }
 
+  public async getProductionReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const fromDate = req.query.fromDate ? String(req.query.fromDate).trim() : undefined;
+      const toDate = req.query.toDate ? String(req.query.toDate).trim() : undefined;
+      const outcome = req.query.outcome ? String(req.query.outcome).trim() : undefined;
+
+      const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+      if (fromDate && !dateRegex.test(fromDate)) {
+        res.status(400).json({ success: false, error: 'La fecha de inicio debe tener formato YYYY-MM-DD' });
+        return;
+      }
+      if (toDate && !dateRegex.test(toDate)) {
+        res.status(400).json({ success: false, error: 'La fecha de fin debe tener formato YYYY-MM-DD' });
+        return;
+      }
+      if (fromDate && toDate && fromDate > toDate) {
+        res.status(400).json({ success: false, error: 'La fecha de inicio no puede ser posterior a la fecha de fin' });
+        return;
+      }
+
+      const result = await productsService.getProductionReport({
+        fromDate,
+        toDate,
+        outcome
+      });
+
+      res.json({
+        success: true,
+        data: result
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public async undoOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = getParamId(req);

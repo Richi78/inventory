@@ -9,9 +9,9 @@ export interface SeedProduct {
 export const seedProducts: SeedProduct[] = [
   {
     id: 'prod-1',
-    name: 'Minidonas (bandeja de 4 unidades)',
+    name: 'Minidonas',
     yieldQuantity: 20,
-    yieldUnit: 'bandejas de 4 unidades',
+    yieldUnit: 'u.',
     ingredients: [
       { itemId: 'item-1', quantity: 180 },  // Azúcar
       { itemId: 'item-2', quantity: 290 },  // Almidón yuca

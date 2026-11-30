@@ -1,17 +1,16 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import type { UserPayload } from '../types/index.js';
 import type { LoginFormData } from '../validators/schemas.js';
-import { api } from '../services/api.js';
+import { api, ApiError } from '../services/api.js';
 
 interface AuthContextType {
   user: UserPayload | null;
-  token: string | null;
   authLoading: boolean;
   isAuthenticated: boolean;
   isAdmin: boolean;
   hasPermission: (permission: string) => boolean;
   login: (data: LoginFormData) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   changePassword: (data: { newPassword: string; confirmPassword: string }) => Promise<void>;
   permissionNotice: string | null;
@@ -19,6 +18,7 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+const AUTH_CHANNEL_NAME = 'celiciosa_auth';
 
 function getPermissionSignature(u: UserPayload | null): string {
   if (!u) return '';
@@ -28,40 +28,23 @@ function getPermissionSignature(u: UserPayload | null): string {
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<UserPayload | null>(() => {
-    const saved = localStorage.getItem('inventory_user');
-    return saved ? JSON.parse(saved) : null;
-  });
-
-  const [token, setToken] = useState<string | null>(() => {
-    return localStorage.getItem('inventory_token');
-  });
-
-  const [authLoading, setAuthLoading] = useState<boolean>(() => {
-    return Boolean(localStorage.getItem('inventory_token') && !localStorage.getItem('inventory_user'));
-  });
-
+  // El usuario y sus permisos viven únicamente en memoria (nunca en localStorage)
+  const [user, setUser] = useState<UserPayload | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
+
   const userRef = useRef<UserPayload | null>(user);
-  userRef.current = user;
+  const authChannelRef = useRef<BroadcastChannel | null>(null);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   const dismissPermissionNotice = useCallback(() => {
     setPermissionNotice(null);
   }, []);
 
-  useEffect(() => {
-    const handleUnauthorized = () => {
-      setUser(null);
-      setToken(null);
-      setPermissionNotice(null);
-    };
-
-    window.addEventListener('auth:unauthorized', handleUnauthorized);
-    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
-  }, []);
-
   const syncUserFromServer = useCallback(async (notifyOnChange: boolean) => {
-    if (!localStorage.getItem('inventory_token')) return;
     try {
       const updatedUser = await api.auth.me();
       const prevSig = getPermissionSignature(userRef.current);
@@ -69,21 +52,82 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (prevSig !== nextSig || JSON.stringify(userRef.current) !== JSON.stringify(updatedUser)) {
         setUser(updatedUser);
-        localStorage.setItem('inventory_user', JSON.stringify(updatedUser));
-
         if (notifyOnChange && prevSig && prevSig !== nextSig) {
           setPermissionNotice('Tus roles o permisos de acceso fueron actualizados por el Administrador.');
         }
       }
     } catch (e) {
-      console.error('Error refreshing user profile:', e);
-    } finally {
-      setAuthLoading(false);
+      if (e instanceof ApiError && e.status === 401) {
+        setUser(null);
+        setPermissionNotice(null);
+      } else {
+        console.error('Error refreshing user profile:', e);
+      }
     }
   }, []);
 
   const refreshUser = useCallback(async () => {
     await syncUserFromServer(false);
+  }, [syncUserFromServer]);
+
+  // Al iniciar la app: limpiar restos previos de localStorage y validar cookie HttpOnly con /api/auth/me
+  useEffect(() => {
+    try {
+      localStorage.removeItem('inventory_token');
+      localStorage.removeItem('inventory_user');
+    } catch {
+      // ignore storage access issues
+    }
+
+    let cancelled = false;
+    api.auth
+      .me()
+      .then(freshUser => {
+        if (cancelled) return;
+        setUser(freshUser);
+        setAuthLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setUser(null);
+        setAuthLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Sincronización entre pestañas con BroadcastChannel (sin usar localStorage) y cierre por 401
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setUser(null);
+      setPermissionNotice(null);
+    };
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
+      authChannelRef.current = channel;
+      channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
+        if (event.data?.type === 'logout') {
+          setUser(null);
+          setPermissionNotice(null);
+        } else if (event.data?.type === 'changed') {
+          void syncUserFromServer(false);
+        }
+      };
+
+      return () => {
+        window.removeEventListener('auth:unauthorized', handleUnauthorized);
+        channel.close();
+        authChannelRef.current = null;
+      };
+    }
+
+    return () => {
+      window.removeEventListener('auth:unauthorized', handleUnauthorized);
+    };
   }, [syncUserFromServer]);
 
   // Auto-dismiss de la notificación tras 6 segundos
@@ -93,41 +137,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => clearTimeout(timer);
   }, [permissionNotice]);
 
-  // Sincronización automática en tiempo real de roles y permisos mientras el usuario está logueado
+  // Sincronización automática en tiempo real de roles y permisos mientras haya sesión activa
+  const activeUserId = user?.id;
   useEffect(() => {
-    if (!token) return;
+    if (!activeUserId) return;
 
-    // 1. Al cargar o recargar la página (F5), obtener permisos frescos inmediatamente
-    syncUserFromServer(false);
-
-    // 2. Si una acción falla con 403 porque cambiaron sus permisos, resincronizar la UI de inmediato
-    const handleStale = () => syncUserFromServer(true);
-    window.addEventListener('auth:permissions-stale', handleStale);
-
-    // 3. Al volver a enfocar la ventana o pestaña del navegador
-    const handleFocus = () => syncUserFromServer(true);
+    const handleStale = () => {
+      void syncUserFromServer(true);
+    };
+    const handleFocus = () => {
+      void syncUserFromServer(true);
+    };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        syncUserFromServer(true);
+        void syncUserFromServer(true);
       }
     };
+
+    window.addEventListener('auth:permissions-stale', handleStale);
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibility);
 
-    // 4. Sincronización entre pestañas abiertas del mismo navegador
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'inventory_user') {
-        setUser(e.newValue ? JSON.parse(e.newValue) : null);
-      } else if (e.key === 'inventory_token') {
-        setToken(e.newValue);
-      }
-    };
-    window.addEventListener('storage', handleStorage);
-
-    // 5. Polling ligero cada 8 segundos mientras la pestaña esté visible
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        syncUserFromServer(true);
+        void syncUserFromServer(true);
       }
     }, 8000);
 
@@ -135,38 +168,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('auth:permissions-stale', handleStale);
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('storage', handleStorage);
       clearInterval(interval);
     };
-  }, [token, syncUserFromServer]);
+  }, [activeUserId, syncUserFromServer]);
 
   const login = async (data: LoginFormData) => {
     const result = await api.auth.login(data);
     setUser(result.user);
-    setToken(result.token);
     setPermissionNotice(null);
-    localStorage.setItem('inventory_token', result.token);
-    localStorage.setItem('inventory_user', JSON.stringify(result.user));
+    authChannelRef.current?.postMessage({ type: 'changed' });
   };
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      await api.auth.logout();
+    } catch {
+      // limpiar estado en memoria aunque falle la red
+    }
     setUser(null);
-    setToken(null);
     setPermissionNotice(null);
-    localStorage.removeItem('inventory_token');
-    localStorage.removeItem('inventory_user');
+    authChannelRef.current?.postMessage({ type: 'logout' });
   };
 
   const changePassword = async (data: { newPassword: string; confirmPassword: string }) => {
     const result = await api.auth.changePassword(data);
     setUser(result.user);
-    setToken(result.token);
-    localStorage.setItem('inventory_token', result.token);
-    localStorage.setItem('inventory_user', JSON.stringify(result.user));
+    authChannelRef.current?.postMessage({ type: 'changed' });
   };
 
   const isAdmin = user?.role === 'admin';
-  const isAuthenticated = Boolean(user && token);
+  const isAuthenticated = Boolean(user);
 
   const hasPermission = useCallback(
     (permission: string): boolean => {
@@ -181,7 +212,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         user,
-        token,
         authLoading,
         isAuthenticated,
         isAdmin,

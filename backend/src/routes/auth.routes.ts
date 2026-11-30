@@ -16,6 +16,9 @@ const router = Router();
 // Iniciar sesión
 router.post('/login', validateBody(loginSchema), (req, res, next) => authController.login(req, res, next));
 
+// Cerrar sesión (elimina cookie HttpOnly)
+router.post('/logout', (req, res) => authController.logout(req, res));
+
 // Registro inicial
 router.post('/register', validateBody(registerSchema), (req, res, next) => authController.register(req, res, next));
 

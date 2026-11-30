@@ -22,6 +22,13 @@ router.get(
   (req, res, next) => productsController.getDailySummary(req, res, next)
 );
 
+// Reporte de producción y merma por rango de fechas (sin detalle de insumos): Requiere 'production:view'
+router.get(
+  '/report',
+  requirePermission('production:view'),
+  (req, res, next) => productsController.getProductionReport(req, res, next)
+);
+
 // Calcular insumos necesarios vs disponibles en vivo: Requiere 'orders:view'
 router.post(
   '/calculate',

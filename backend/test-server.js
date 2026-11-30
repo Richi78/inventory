@@ -1,5 +1,20 @@
 import { createApp } from './dist/app.js';
 
+function extractAuthCookie(res) {
+  const setCookies =
+    typeof res.headers.getSetCookie === 'function'
+      ? res.headers.getSetCookie()
+      : [res.headers.get('set-cookie')].filter(Boolean);
+  const authSetCookie = setCookies.find(c => c.startsWith('inventory_token='));
+  if (!authSetCookie) {
+    throw new Error('No se recibió la cookie HttpOnly inventory_token en Set-Cookie');
+  }
+  if (!/httponly/i.test(authSetCookie) || !/samesite=lax/i.test(authSetCookie)) {
+    throw new Error(`La cookie debe incluir HttpOnly y SameSite=Lax: ${authSetCookie}`);
+  }
+  return authSetCookie.split(';')[0];
+}
+
 const app = createApp();
 const server = app.listen(0, async () => {
   try {
@@ -9,7 +24,7 @@ const server = app.listen(0, async () => {
     const baseUrl = `http://127.0.0.1:${port}`;
     console.log(`[TEST] Server running on port ${port}`);
 
-    // 1. Iniciar sesión como Administrador usando EMAIL
+    // 1. Iniciar sesión como Administrador usando EMAIL (debe emitir cookie HttpOnly y no exponer token en JSON)
     const adminLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -17,8 +32,11 @@ const server = app.listen(0, async () => {
     });
     const adminData = await adminLoginRes.json();
     if (!adminLoginRes.ok) throw new Error(adminData.error || 'Fallo login admin con email');
-    const adminToken = adminData.data.token;
-    console.log(`[TEST] Login Admin con EMAIL: OK (${adminData.data.user.name}) - username: ${adminData.data.user.username}`);
+    if (adminData.data.token !== undefined) {
+      throw new Error('El JWT no debe exponerse en el cuerpo JSON de /api/auth/login');
+    }
+    const adminCookie = extractAuthCookie(adminLoginRes);
+    console.log(`[TEST] Login Admin con EMAIL + cookie HttpOnly: OK (${adminData.data.user.name}) - username: ${adminData.data.user.username}`);
 
     // 1b. Iniciar sesión como Administrador usando USERNAME ('admin') en campo identifier
     const adminLoginByUsernameRes = await fetch(`${baseUrl}/api/auth/login`, {
@@ -38,12 +56,13 @@ const server = app.listen(0, async () => {
     });
     const operatorDataByUsername = await operatorLoginByUsernameRes.json();
     if (!operatorLoginByUsernameRes.ok) throw new Error(operatorDataByUsername.error || 'Fallo login operador con username');
+    const operatorCookie = extractAuthCookie(operatorLoginByUsernameRes);
     console.log(`[TEST] Login Operador con USERNAME ('operador'): OK (${operatorDataByUsername.data.user.name})`);
 
     // 2. Crear roles temporales aislados para pruebas RBAC (para no depender de cambios en roles existentes)
     const testOpRoleRes = await fetch(`${baseUrl}/api/auth/roles`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         name: `TestOperador_${Date.now()}`,
         permissions: ['inventory:view', 'inventory:adjust']
@@ -53,7 +72,7 @@ const server = app.listen(0, async () => {
 
     const testBakerRoleRes = await fetch(`${baseUrl}/api/auth/roles`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         name: `TestPastelero_${Date.now()}`,
         permissions: ['products:view', 'products:manage']
@@ -69,7 +88,7 @@ const server = app.listen(0, async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`
+        Cookie: adminCookie
       },
       body: JSON.stringify({
         name: 'Laura Pastelera y Operadora',
@@ -94,7 +113,7 @@ const server = app.listen(0, async () => {
     });
     const loginLauraData = await loginLauraByUsernameRes.json();
     if (!loginLauraByUsernameRes.ok) throw new Error(loginLauraData.error || 'Fallo login laura con username');
-    const userToken = loginLauraData.data.token;
+    const userCookie = extractAuthCookie(loginLauraByUsernameRes);
     console.log(`[TEST] Login exitoso de Laura usando su USERNAME ('${uniqueUsername}')`);
 
     // 4b. Iniciar sesión usando el EMAIL de Laura
@@ -111,7 +130,7 @@ const server = app.listen(0, async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${userToken}`
+        Cookie: userCookie
       },
       body: JSON.stringify({ type: 'in', amount: 50, reason: 'Prueba multi-rol' })
     });
@@ -123,7 +142,7 @@ const server = app.listen(0, async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${userToken}`
+        Cookie: userCookie
       },
       body: JSON.stringify({
         name: `Galletas Multirol ${Date.now()}`,
@@ -141,7 +160,7 @@ const server = app.listen(0, async () => {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`
+        Cookie: adminCookie
       },
       body: JSON.stringify({
         roleIds: [operatorRole.id]
@@ -151,12 +170,12 @@ const server = app.listen(0, async () => {
     console.log(`[TEST] Usuario actualizado a un solo rol: ${JSON.stringify(updatedUserData.data.roleNames)}`);
     console.log(`       Nuevos permisos acumulados: ${JSON.stringify(updatedUserData.data.permissions)}`);
 
-    // 6. Con el MISMO token ya logeado (userToken), Laura ya NO tiene 'products:manage' -> debe responder 403 al instante
+    // 6. Con la MISMA cookie ya logeada (userCookie), Laura ya NO tiene 'products:manage' -> debe responder 403 al instante
     const blockedProdRes = await fetch(`${baseUrl}/api/products`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${userToken}`
+        Cookie: userCookie
       },
       body: JSON.stringify({
         name: `Galletas Prohibidas ${Date.now()}`,
@@ -165,14 +184,14 @@ const server = app.listen(0, async () => {
         ingredients: [{ itemId: 'item-1', quantity: 150 }]
       })
     });
-    console.log(`[TEST] Token antiguo tras quitar rol Pastelero -> POST /api/products: Status ${blockedProdRes.status} (esperado 403)`);
+    console.log(`[TEST] Cookie existente tras quitar rol Pastelero -> POST /api/products: Status ${blockedProdRes.status} (esperado 403)`);
     if (blockedProdRes.status !== 403) {
-      throw new Error(`Esperado 403 con token existente tras remover rol, obtenido ${blockedProdRes.status}`);
+      throw new Error(`Esperado 403 con cookie existente tras remover rol, obtenido ${blockedProdRes.status}`);
     }
 
-    // 6b. Verificar /api/auth/me con el mismo userToken refleja permisos actualizados
+    // 6b. Verificar /api/auth/me con la misma userCookie refleja permisos actualizados
     const meAfterRemoveRes = await fetch(`${baseUrl}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${userToken}` }
+      headers: { Cookie: userCookie }
     });
     const meAfterRemove = (await meAfterRemoveRes.json()).data;
     if (meAfterRemove.permissions.includes('products:manage')) {
@@ -183,7 +202,7 @@ const server = app.listen(0, async () => {
     // 6c. Probar edición directa de PERMISOS DE UN ROL mientras Laura ya está logueada
     const customRoleRes = await fetch(`${baseUrl}/api/auth/roles`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         name: `RolDinamico_${Date.now()}`,
         description: 'Prueba actualización en vivo',
@@ -195,19 +214,19 @@ const server = app.listen(0, async () => {
     // Asignar ese rol dinámico a Laura
     await fetch(`${baseUrl}/api/auth/users/${newUser.id}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({ roleIds: [customRole.id] })
     });
 
     // Ahora agregar 'products:manage' al rol dinámico SIN que Laura vuelva a iniciar sesión
     await fetch(`${baseUrl}/api/auth/roles/${customRole.id}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({ permissions: ['inventory:view', 'products:manage'] })
     });
 
     const meAfterRoleEditRes = await fetch(`${baseUrl}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${userToken}` }
+      headers: { Cookie: userCookie }
     });
     const meAfterRoleEdit = (await meAfterRoleEditRes.json()).data;
     console.log(`[TEST] Permisos de Laura tras editar su Rol en vivo (sin re-login): ${JSON.stringify(meAfterRoleEdit.permissions)}`);
@@ -218,22 +237,22 @@ const server = app.listen(0, async () => {
     // Quitar rol dinámico antes de borrarlo
     await fetch(`${baseUrl}/api/auth/users/${newUser.id}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({ roleIds: [operatorRole.id] })
     });
     await fetch(`${baseUrl}/api/auth/roles/${customRole.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
 
     // 7. Limpiar datos de prueba de Laura
     await fetch(`${baseUrl}/api/products/${createdProd.data.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
     await fetch(`${baseUrl}/api/auth/users/${newUser.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
     console.log(`[TEST] Limpieza de usuario temporal Laura completada.`);
 
@@ -249,7 +268,7 @@ const server = app.listen(0, async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`
+        Cookie: adminCookie
       },
       body: JSON.stringify({
         name: 'Carlos Aprendiz',
@@ -274,16 +293,16 @@ const server = app.listen(0, async () => {
     const loginCarlosData = await loginCarlosRes.json();
     if (!loginCarlosRes.ok) throw new Error(loginCarlosData.error || 'Error al loguear con username como password');
     console.log(`[TEST] Login exitoso de Carlos usando su username '${autoUsername}' como contraseña`);
-    console.log(`       Token generado con mustChangePassword = ${loginCarlosData.data.user.mustChangePassword}`);
+    console.log(`       Sesión generada con mustChangePassword = ${loginCarlosData.data.user.mustChangePassword}`);
     if (!loginCarlosData.data.user.mustChangePassword) throw new Error('Login debería reportar mustChangePassword: true');
-    const carlosToken = loginCarlosData.data.token;
+    const carlosCookie = extractAuthCookie(loginCarlosRes);
 
     // 8c. Intentar cambiar la contraseña por su mismo username (debe fallar)
     const changeToSameRes = await fetch(`${baseUrl}/api/auth/change-password`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${carlosToken}`
+        Cookie: carlosCookie
       },
       body: JSON.stringify({
         newPassword: autoUsername,
@@ -296,7 +315,7 @@ const server = app.listen(0, async () => {
     // 8c-1. Validar política de contraseña segura: Menos de 8 caracteres
     const shortPassRes = await fetch(`${baseUrl}/api/auth/change-password`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${carlosToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: carlosCookie },
       body: JSON.stringify({ newPassword: 'Ab1!', confirmPassword: 'Ab1!' })
     });
     console.log(`[TEST] Contraseña < 8 caracteres: Status ${shortPassRes.status} (esperado 400)`);
@@ -305,7 +324,7 @@ const server = app.listen(0, async () => {
     // 8c-2. Validar política: Sin mayúscula
     const noUpperRes = await fetch(`${baseUrl}/api/auth/change-password`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${carlosToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: carlosCookie },
       body: JSON.stringify({ newPassword: 'password123!', confirmPassword: 'password123!' })
     });
     console.log(`[TEST] Contraseña sin mayúscula: Status ${noUpperRes.status} (esperado 400)`);
@@ -314,7 +333,7 @@ const server = app.listen(0, async () => {
     // 8c-3. Validar política: Sin número
     const noDigitRes = await fetch(`${baseUrl}/api/auth/change-password`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${carlosToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: carlosCookie },
       body: JSON.stringify({ newPassword: 'PasswordSpecial!', confirmPassword: 'PasswordSpecial!' })
     });
     console.log(`[TEST] Contraseña sin dígitos: Status ${noDigitRes.status} (esperado 400)`);
@@ -323,7 +342,7 @@ const server = app.listen(0, async () => {
     // 8c-4. Validar política: Sin carácter especial
     const noSpecialRes = await fetch(`${baseUrl}/api/auth/change-password`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${carlosToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: carlosCookie },
       body: JSON.stringify({ newPassword: 'Password1234', confirmPassword: 'Password1234' })
     });
     console.log(`[TEST] Contraseña sin carácter especial: Status ${noSpecialRes.status} (esperado 400)`);
@@ -335,7 +354,7 @@ const server = app.listen(0, async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${carlosToken}`
+        Cookie: carlosCookie
       },
       body: JSON.stringify({
         newPassword: newSecurePass,
@@ -344,6 +363,10 @@ const server = app.listen(0, async () => {
     });
     const changeValidData = await changeValidRes.json();
     if (!changeValidRes.ok) throw new Error(changeValidData.error || 'Fallo cambio de contraseña');
+    if (changeValidData.data.token !== undefined) {
+      throw new Error('El JWT no debe exponerse en /api/auth/change-password');
+    }
+    extractAuthCookie(changeValidRes);
     console.log(`[TEST] Contraseña cambiada con éxito. mustChangePassword: ${changeValidData.data.user.mustChangePassword} (esperado false)`);
     if (changeValidData.data.user.mustChangePassword) throw new Error('mustChangePassword debería ser false tras actualizarla');
 
@@ -369,7 +392,7 @@ const server = app.listen(0, async () => {
     // 8g. El Administrador reinicia la contraseña de Carlos
     const resetRes = await fetch(`${baseUrl}/api/auth/users/${carlosUser.id}/reset-password`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
     const resetData = await resetRes.json();
     if (!resetRes.ok) throw new Error(resetData.error || 'Fallo al reiniciar contraseña');
@@ -389,24 +412,38 @@ const server = app.listen(0, async () => {
     // 8i. Limpiar usuario Carlos y roles temporales
     await fetch(`${baseUrl}/api/auth/users/${carlosUser.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
     await fetch(`${baseUrl}/api/auth/roles/${operatorRole.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
     await fetch(`${baseUrl}/api/auth/roles/${bakerRole.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
     console.log(`[TEST] Limpieza de usuario Carlos y roles temporales completada.`);
+
+    // 8j. Verificar POST /api/auth/logout limpia la cookie HttpOnly
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Cookie: adminCookie }
+    });
+    const logoutCookies =
+      typeof logoutRes.headers.getSetCookie === 'function'
+        ? logoutRes.headers.getSetCookie()
+        : [logoutRes.headers.get('set-cookie')].filter(Boolean);
+    if (!logoutRes.ok || !logoutCookies.some(c => c.startsWith('inventory_token=;'))) {
+      throw new Error('POST /api/auth/logout no limpió la cookie inventory_token');
+    }
+    console.log('[TEST] POST /api/auth/logout limpia la cookie HttpOnly correctamente.');
 
     // =========================================================================
     // 9. PRUEBA DE ORDEN DEL DÍA: MEDIAS RECETAS, DESCUENTO AL INVENTARIO, CONSUMO POR DÍA Y PAGINACIÓN
     // =========================================================================
     console.log('\n--- PRUEBA: HORNEADO POR FRACCIONES, DESCUENTO DE STOCK Y RESUMEN DIARIO PAGINADO ---');
     const itemBeforeRes = await fetch(`${baseUrl}/api/items/item-1`, {
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
     const itemBefore = (await itemBeforeRes.json()).data;
     const initialQty = itemBefore.quantity;
@@ -414,7 +451,7 @@ const server = app.listen(0, async () => {
     // Crear producto de prueba que usa 100 unidades de item-1 por receta completa
     const testProdRes = await fetch(`${baseUrl}/api/products`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         name: `Panecillos Test ${Date.now()}`,
         yieldQuantity: 20,
@@ -430,7 +467,7 @@ const server = app.listen(0, async () => {
     // Tanda 1 (2099-01-10): Media receta (0.5 -> descuenta 50) con outcome por defecto ('Horneado correcto')
     const ord1Res = await fetch(`${baseUrl}/api/orders`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         date: testDate1,
         notes: 'Tanda mañana media receta',
@@ -443,47 +480,50 @@ const server = app.listen(0, async () => {
     if (ord1.outcome !== 'Horneado correcto' || ord1.createdByUsername !== 'admin' || !ord1.createdByName) {
       throw new Error(`Metadatos por defecto en ord1 incorrectos: outcome=${ord1.outcome}, createdBy=${ord1.createdByName} (${ord1.createdByUsername})`);
     }
+    if (ord1.items[0].yieldTotal !== 10 || ord1.items[0].usableYield !== 10) {
+      throw new Error(`usableYield por defecto en ord1 incorrecto: yieldTotal=${ord1.items[0].yieldTotal}, usableYield=${ord1.items[0].usableYield}`);
+    }
     console.log(`[TEST] Tanda 1 registrada por ${ord1.createdByName} (@${ord1.createdByUsername}) · Resultado: ${ord1.outcome}`);
 
-    // Tanda 2 (2099-01-10): Un cuarto de receta (0.25 -> descuenta 25) con incidente y tags de cocina
+    // Tanda 2 (2099-01-10): Un cuarto de receta (0.25 -> descuenta 25, esperado 5, aprovechable 4) con incidente y tags de cocina
     const ord2Res = await fetch(`${baseUrl}/api/orders`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         date: testDate1,
         notes: 'Tanda tarde cuarto de receta',
         outcome: 'Se quemó',
         tags: ['Exceso de temperatura', 'Horno descalibrado'],
         force: true,
-        items: [{ productId: testProd.id, recipesCount: 0.25 }]
+        items: [{ productId: testProd.id, recipesCount: 0.25, usableYield: 4 }]
       })
     });
     const ord2 = (await ord2Res.json()).data;
-    if (!ord2Res.ok || ord2.outcome !== 'Se quemó' || ord2.tags.length !== 2) {
-      throw new Error(`Resultado/tags de ord2 incorrectos: outcome=${ord2?.outcome}, tags=${JSON.stringify(ord2?.tags)}`);
+    if (!ord2Res.ok || ord2.outcome !== 'Se quemó' || ord2.tags.length !== 2 || ord2.items[0].usableYield !== 4) {
+      throw new Error(`Resultado/tags/usableYield de ord2 incorrectos: outcome=${ord2?.outcome}, tags=${JSON.stringify(ord2?.tags)}, usableYield=${ord2?.items?.[0]?.usableYield}`);
     }
 
-    // Tanda 3 (2099-01-11): Receta completa (1 -> descuenta 100) con merma
+    // Tanda 3 (2099-01-11): Receta completa (1 -> descuenta 100, esperado 20, aprovechable 0) con merma total
     const ord3Res = await fetch(`${baseUrl}/api/orders`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
       body: JSON.stringify({
         date: testDate2,
         notes: 'Tanda completa día 2',
         outcome: 'Se echó a perder',
         tags: ['Ingrediente vencido'],
         force: true,
-        items: [{ productId: testProd.id, recipesCount: 1 }]
+        items: [{ productId: testProd.id, recipesCount: 1, usableYield: 0 }]
       })
     });
     const ord3 = (await ord3Res.json()).data;
-    if (!ord3Res.ok || ord3.outcome !== 'Se echó a perder') {
-      throw new Error(`Resultado de ord3 incorrecto: ${ord3?.outcome}`);
+    if (!ord3Res.ok || ord3.outcome !== 'Se echó a perder' || ord3.items[0].usableYield !== 0) {
+      throw new Error(`Resultado/usableYield de ord3 incorrecto: outcome=${ord3?.outcome}, usableYield=${ord3?.items?.[0]?.usableYield}`);
     }
 
     // Verificar que del inventario se restaron exactamente 50 + 25 + 100 = 175
     const itemAfterRes = await fetch(`${baseUrl}/api/items/item-1`, {
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
     const itemAfter = (await itemAfterRes.json()).data;
     const expectedAfter = Math.max(0, Math.round((initialQty - 175) * 100) / 100);
@@ -494,7 +534,7 @@ const server = app.listen(0, async () => {
 
     // Consultar consumo consolidado por fecha específica (2099-01-10 -> 0.75 recetas, 75 consumidos, 1 ok y 1 con novedad)
     const dailyFilterRes = await fetch(`${baseUrl}/api/orders/daily?date=${testDate1}&page=1&limit=5`, {
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
     const dailyFilterData = (await dailyFilterRes.json()).data;
     if (dailyFilterData.days.length !== 1) throw new Error('Debe devolver exactamente 1 día filtrado');
@@ -505,6 +545,8 @@ const server = app.listen(0, async () => {
       day1.okOrdersCount !== 1 ||
       day1.issueOrdersCount !== 1 ||
       Math.abs(day1.totalRecipesBaked - 0.75) > 0.01 ||
+      Math.abs(day1.productsSummary[0].totalYield - 15) > 0.01 ||
+      Math.abs(day1.productsSummary[0].totalUsableYield - 14) > 0.01 ||
       Math.abs(day1.consumptionsSummary[0].totalConsumed - 75) > 0.01
     ) {
       throw new Error('Consolidado diario por fecha no coincide');
@@ -513,7 +555,7 @@ const server = app.listen(0, async () => {
     // Verificar filtro por outcome en /api/orders/daily
     const outcomeFilterRes = await fetch(
       `${baseUrl}/api/orders/daily?date=${testDate1}&outcome=${encodeURIComponent('Se quemó')}`,
-      { headers: { Authorization: `Bearer ${adminToken}` } }
+      { headers: { Cookie: adminCookie } }
     );
     const outcomeFilterData = (await outcomeFilterRes.json()).data;
     if (
@@ -528,7 +570,7 @@ const server = app.listen(0, async () => {
 
     // Probar paginación por día (limit=1 en rango testDate1..testDate2)
     const page1Res = await fetch(`${baseUrl}/api/orders/daily?fromDate=${testDate1}&toDate=${testDate2}&page=1&limit=1`, {
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
     const page1Data = (await page1Res.json()).data;
     console.log(`[TEST] Paginación diaria pág 1/2: totalDays=${page1Data.pagination.totalDays}, totalPages=${page1Data.pagination.totalPages}, fecha=${page1Data.days[0].date}`);
@@ -536,14 +578,122 @@ const server = app.listen(0, async () => {
       throw new Error('Paginación de días falló en página 1');
     }
 
+    // Probar reporte consolidado por rango de fechas (/api/orders/report) sin insumos
+    const reportRes = await fetch(`${baseUrl}/api/orders/report?fromDate=${testDate1}&toDate=${testDate2}`, {
+      headers: { Cookie: adminCookie }
+    });
+    const reportData = (await reportRes.json()).data;
+    if (!reportRes.ok) throw new Error('Error consultando /api/orders/report');
+    const repProd = reportData.products[0];
+    console.log(
+      `[TEST] Reporte ${testDate1}..${testDate2}: tandas=${reportData.totals.ordersCount}, recetas=${reportData.totals.totalRecipesBaked}, esperado=${repProd.totalExpectedYield}, aprovechable=${repProd.totalUsableYield}, merma=${repProd.totalLoss}`
+    );
+    if (
+      reportData.totals.daysCount !== 2 ||
+      reportData.totals.ordersCount !== 3 ||
+      Math.abs(reportData.totals.totalRecipesBaked - 1.75) > 0.01 ||
+      reportData.products.length !== 1 ||
+      Math.abs(repProd.totalExpectedYield - 35) > 0.01 ||
+      Math.abs(repProd.totalUsableYield - 14) > 0.01 ||
+      Math.abs(repProd.totalLoss - 21) > 0.01 ||
+      reportData.batches.length !== 3 ||
+      reportData.batches[0].consumptions !== undefined
+    ) {
+      throw new Error('Datos de /api/orders/report no coinciden con lo esperado');
+    }
+
+    // Validar que rango invertido (fromDate > toDate) devuelva 400
+    const badReportRes = await fetch(`${baseUrl}/api/orders/report?fromDate=${testDate2}&toDate=${testDate1}`, {
+      headers: { Cookie: adminCookie }
+    });
+    if (badReportRes.status !== 400) {
+      throw new Error(`Se esperaba status 400 para rango invertido en /api/orders/report, llegó ${badReportRes.status}`);
+    }
+
+    // RBAC de 'production:view': Operador (solo orders:view) recibe 403; usuario con 'production:view' recibe 200
+    const permsListRes = await fetch(`${baseUrl}/api/auth/permissions`, {
+      headers: { Cookie: adminCookie }
+    });
+    const permsList = (await permsListRes.json()).data;
+    if (!permsList.some(p => p.id === 'production:view')) {
+      throw new Error('Falta el permiso production:view en /api/auth/permissions');
+    }
+
+    const opDeniedReportRes = await fetch(`${baseUrl}/api/orders/report?fromDate=${testDate1}&toDate=${testDate2}`, {
+      headers: { Cookie: operatorCookie }
+    });
+    if (opDeniedReportRes.status !== 403) {
+      throw new Error(`Operador sin production:view debería recibir 403, recibió ${opDeniedReportRes.status}`);
+    }
+
+    const repRoleRes = await fetch(`${baseUrl}/api/auth/roles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        name: `TestProduccion_${Date.now()}`,
+        permissions: ['production:view']
+      })
+    });
+    const repRole = (await repRoleRes.json()).data;
+    const repUserUsername = `rep_user_${Date.now()}`;
+    const repUserRes = await fetch(`${baseUrl}/api/auth/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        name: 'Supervisor de Producción',
+        email: `${repUserUsername}@celiciosa.com`,
+        username: repUserUsername,
+        password: 'Password123!',
+        mustChangePassword: false,
+        role: 'user',
+        roleIds: [repRole.id]
+      })
+    });
+    const repUser = (await repUserRes.json()).data;
+    const repLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: repUserUsername, password: 'Password123!' })
+    });
+    const repCookie = extractAuthCookie(repLoginRes);
+
+    const repAllowedRes = await fetch(`${baseUrl}/api/orders/report?fromDate=${testDate1}&toDate=${testDate2}`, {
+      headers: { Cookie: repCookie }
+    });
+    if (repAllowedRes.status !== 200) {
+      throw new Error(`Usuario con production:view debería recibir 200, recibió ${repAllowedRes.status}`);
+    }
+
+    // Revocar production:view del rol en vivo y verificar 403 inmediato
+    await fetch(`${baseUrl}/api/auth/roles/${repRole.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ permissions: ['inventory:view'] })
+    });
+    const repRevokedRes = await fetch(`${baseUrl}/api/orders/report?fromDate=${testDate1}&toDate=${testDate2}`, {
+      headers: { Cookie: repCookie }
+    });
+    if (repRevokedRes.status !== 403) {
+      throw new Error(`Tras revocar production:view debería recibir 403, recibió ${repRevokedRes.status}`);
+    }
+    await fetch(`${baseUrl}/api/auth/users/${repUser.id}`, {
+      method: 'DELETE',
+      headers: { Cookie: adminCookie }
+    });
+    await fetch(`${baseUrl}/api/auth/roles/${repRole.id}`, {
+      method: 'DELETE',
+      headers: { Cookie: adminCookie }
+    });
+    console.log('[TEST] RBAC de production:view verificado (403 sin permiso, 200 con permiso, 403 al revocar).');
+
     // Limpiar y devolver insumos al inventario anulando las 3 órdenes
-    await fetch(`${baseUrl}/api/orders/${ord1.id}/undo`, { method: 'DELETE', headers: { Authorization: `Bearer ${adminToken}` } });
-    await fetch(`${baseUrl}/api/orders/${ord2.id}/undo`, { method: 'DELETE', headers: { Authorization: `Bearer ${adminToken}` } });
-    await fetch(`${baseUrl}/api/orders/${ord3.id}/undo`, { method: 'DELETE', headers: { Authorization: `Bearer ${adminToken}` } });
-    await fetch(`${baseUrl}/api/products/${testProd.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${adminToken}` } });
+    await fetch(`${baseUrl}/api/orders/${ord1.id}/undo`, { method: 'DELETE', headers: { Cookie: adminCookie } });
+    await fetch(`${baseUrl}/api/orders/${ord2.id}/undo`, { method: 'DELETE', headers: { Cookie: adminCookie } });
+    await fetch(`${baseUrl}/api/orders/${ord3.id}/undo`, { method: 'DELETE', headers: { Cookie: adminCookie } });
+    await fetch(`${baseUrl}/api/products/${testProd.id}`, { method: 'DELETE', headers: { Cookie: adminCookie } });
 
     const itemRestoredRes = await fetch(`${baseUrl}/api/items/item-1`, {
-      headers: { Authorization: `Bearer ${adminToken}` }
+      headers: { Cookie: adminCookie }
     });
     const itemRestored = (await itemRestoredRes.json()).data;
     console.log(`[TEST] Stock restaurado tras anular órdenes de prueba: ${itemRestored.quantity} (esperado ${initialQty})`);
@@ -551,7 +701,7 @@ const server = app.listen(0, async () => {
       throw new Error(`El stock restaurado no coincide: esperado ${initialQty}, obtenido ${itemRestored.quantity}`);
     }
 
-    console.log('\n✅ ¡Todas las pruebas de RBAC, SEGURIDAD, HORNEADO FRACCIONADO, CONSUMO DIARIO Y PAGINACIÓN pasaron exitosamente!');
+    console.log('\n✅ ¡Todas las pruebas de RBAC, SEGURIDAD, COOKIES HTTPONLY, HORNEADO FRACCIONADO, CONSUMO DIARIO Y PAGINACIÓN pasaron exitosamente!');
   } catch (err) {
     console.error('❌ Error en test:', err);
     process.exitCode = 1;

@@ -14,17 +14,18 @@ import type {
   ProductionOrderDetail,
   ProductionOrderFormData,
   OrderCalculationResult,
-  PaginatedDailyOrdersResult
+  PaginatedDailyOrdersResult,
+  ProductionReportResult
 } from '../types/index.js';
 import type { LoginFormData, ItemFormData } from '../validators/schemas.js';
 
 const API_BASE = 'http://localhost:4000/api';
 
-class ApiError extends Error {
+export class ApiError extends Error {
   public status: number;
-  public details?: any;
+  public details?: unknown;
 
-  constructor(message: string, status: number, details?: any) {
+  constructor(message: string, status: number, details?: unknown) {
     super(message);
     this.status = status;
     this.details = details;
@@ -32,27 +33,26 @@ class ApiError extends Error {
 }
 
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const token = localStorage.getItem('inventory_token');
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
     ...(options.headers || {})
   };
 
-  if (token) {
-    (headers as Record<string, string>)['Authorization'] = `Bearer ${token}`;
-  }
-
   const response = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
+    credentials: 'include',
     headers
   });
 
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
-    if (response.status === 401 && !endpoint.includes('/login')) {
-      localStorage.removeItem('inventory_token');
-      localStorage.removeItem('inventory_user');
+    if (
+      response.status === 401 &&
+      !endpoint.includes('/auth/login') &&
+      !endpoint.includes('/auth/logout') &&
+      !endpoint.includes('/auth/me')
+    ) {
       window.dispatchEvent(new Event('auth:unauthorized'));
     }
 
@@ -69,9 +69,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
 export const api = {
   auth: {
-    async login(data: LoginFormData): Promise<{ user: UserPayload; token: string }> {
-      const idValue = (data as any).identifier || (data as any).email || (data as any).username;
-      const res = await request<{ success: boolean; data: { user: UserPayload; token: string } }>(
+    async login(data: LoginFormData): Promise<{ user: UserPayload }> {
+      const idValue = (data as Record<string, unknown>).identifier || (data as Record<string, unknown>).email || (data as Record<string, unknown>).username;
+      const res = await request<{ success: boolean; data: { user: UserPayload } }>(
         '/auth/login',
         {
           method: 'POST',
@@ -85,13 +85,19 @@ export const api = {
       return res.data;
     },
 
+    async logout(): Promise<void> {
+      await request<{ success: boolean }>('/auth/logout', {
+        method: 'POST'
+      });
+    },
+
     async me(): Promise<UserPayload> {
       const res = await request<{ success: boolean; data: UserPayload }>('/auth/me');
       return res.data;
     },
 
-    async changePassword(data: { newPassword: string; confirmPassword: string }): Promise<{ user: UserPayload; token: string }> {
-      const res = await request<{ success: boolean; data: { user: UserPayload; token: string } }>(
+    async changePassword(data: { newPassword: string; confirmPassword: string }): Promise<{ user: UserPayload }> {
+      const res = await request<{ success: boolean; data: { user: UserPayload } }>(
         '/auth/change-password',
         {
           method: 'POST',
@@ -208,6 +214,22 @@ export const api = {
       const query = qs.toString() ? `?${qs.toString()}` : '';
       const res = await request<{ success: boolean; data: PaginatedDailyOrdersResult }>(
         `/orders/daily${query}`
+      );
+      return res.data;
+    },
+
+    async getReport(params?: {
+      fromDate?: string;
+      toDate?: string;
+      outcome?: string;
+    }): Promise<ProductionReportResult> {
+      const qs = new URLSearchParams();
+      if (params?.fromDate) qs.append('fromDate', params.fromDate);
+      if (params?.toDate) qs.append('toDate', params.toDate);
+      if (params?.outcome) qs.append('outcome', params.outcome);
+      const query = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await request<{ success: boolean; data: ProductionReportResult }>(
+        `/orders/report${query}`
       );
       return res.data;
     },

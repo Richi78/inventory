@@ -6,6 +6,7 @@ import { ChangePasswordView } from './components/ChangePasswordView.js';
 import { InventoryView } from './components/InventoryView.js';
 import { ProductsView } from './components/ProductsView.js';
 import { DailyOrderView } from './components/DailyOrderView.js';
+import { ProductionReportView } from './components/ProductionReportView.js';
 import { AdminUsersView } from './components/AdminUsersView.js';
 import { ItemModal } from './components/ItemModal.js';
 import { StockModal } from './components/StockModal.js';
@@ -39,11 +40,13 @@ function MainApp() {
   const canViewInventory = hasPermission('inventory:view');
   const canViewProducts = hasPermission('products:view');
   const canViewOrders = hasPermission('orders:view');
+  const canViewProduction = hasPermission('production:view');
 
   const canViewTab = (tab: ActiveTab): boolean => {
     if (tab === 'inv') return canViewInventory;
     if (tab === 'prod') return canViewProducts;
     if (tab === 'ord') return canViewOrders;
+    if (tab === 'rep') return canViewProduction;
     if (tab === 'admin') return isAdmin;
     return false;
   };
@@ -54,6 +57,8 @@ function MainApp() {
     ? 'prod'
     : canViewOrders
     ? 'ord'
+    : canViewProduction
+    ? 'rep'
     : isAdmin
     ? 'admin'
     : null;
@@ -170,6 +175,10 @@ function MainApp() {
 
             {currentTab === 'ord' && canViewOrders && (
               <DailyOrderView onOrderProcessed={handleOrderProcessed} />
+            )}
+
+            {currentTab === 'rep' && canViewProduction && (
+              <ProductionReportView />
             )}
 
             {currentTab === 'admin' && isAdmin && (

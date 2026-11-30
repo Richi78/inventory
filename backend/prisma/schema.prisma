@@ -116,6 +116,7 @@ model ProductionOrderItem {
   productId    String          @map("product_id")
   product      Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
   recipesCount Float           @default(1) @map("recipes_count")
+  usableYield  Float?          @map("usable_yield")
 
   @@map("production_order_items")
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId, useCallback } from 'react';
+import React, { useState, useEffect, useId, useCallback, useMemo } from 'react';
 import {
   BAKE_OUTCOME_OPTIONS,
   KITCHEN_TAG_OPTIONS,
@@ -13,6 +13,14 @@ import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
 import { useAuth } from '../context/AuthContext.js';
 import { IconPlus, IconTrash, IconAlert, IconOrders, IconCheck, IconRefresh, IconClose } from './Icons.js';
+import {
+  formatDateHeading,
+  formatRecipeFraction,
+  formatUTCTime,
+  getOutcomeBadgeClass,
+  getOutcomeEmoji,
+  toUTCDateStr
+} from '../utils/orders.js';
 
 interface DailyOrderViewProps {
   onOrderProcessed: () => void;
@@ -26,59 +34,20 @@ const RECIPE_PRESETS = [
   { label: '2', value: 2, title: 'Doble receta (2)' }
 ];
 
-function formatDateHeading(dateStr: string): string {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  if (!y || !m || !d) return dateStr;
-  const dateObj = new Date(y, m - 1, d);
-  const formatted = dateObj.toLocaleDateString('es-BO', {
-    weekday: 'long',
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric'
-  });
-  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+function computeExpectedYield(product: ProductDetail | undefined, recipesCount: number): number {
+  if (!product || recipesCount <= 0) return 0;
+  return Math.round(product.yieldQuantity * recipesCount * 100) / 100;
 }
 
-function formatRecipeFraction(count: number): string {
-  if (count === 0.25) return '¼ receta';
-  if (count === 0.5) return '½ receta';
-  if (count === 0.75) return '¾ receta';
-  if (count === 1) return '1 receta';
-  if (count === 1.5) return '1½ recetas';
-  return `${count.toLocaleString('es-BO')} recetas`;
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
-function getOutcomeBadgeClass(outcome: string): string {
-  if (outcome === 'Horneado correcto') return 'b a';
-  if (
-    outcome === 'Se quemó' ||
-    outcome === 'Se echó a perder' ||
-    outcome === 'Se cayó o rompió'
-  ) {
-    return 'b u';
-  }
-  return 'b s';
-}
-
-function getOutcomeEmoji(outcome: string): string {
-  switch (outcome) {
-    case 'Horneado correcto':
-      return '✅';
-    case 'Se quemó':
-      return '🔥';
-    case 'Salió crudo / mal cocido':
-      return '🥣';
-    case 'Se echó a perder':
-      return '⚠️';
-    case 'Se cayó o rompió':
-      return '💥';
-    case 'Defecto de masa o textura':
-      return '🥐';
-    case 'Prueba de receta':
-      return '🧪';
-    default:
-      return '📋';
-  }
+interface OrderLineDraft {
+  productId: string;
+  recipesCount: number;
+  usableYield?: number;
+  usableYieldCustom: boolean;
 }
 
 export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed }) => {
@@ -91,6 +60,7 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
   const outcomeId = useId();
   const filterDateId = useId();
   const filterOutcomeId = useId();
+  const linesIdPrefix = useId();
 
   const [products, setProducts] = useState<ProductDetail[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
@@ -109,12 +79,12 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
 
   const [orderToUndo, setOrderToUndo] = useState<{ id: string; date: string } | null>(null);
 
-  // Formulario de registro del día
-  const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
+  // Formulario de registro del día (en UTC)
+  const [date, setDate] = useState(() => toUTCDateStr());
   const [notes, setNotes] = useState('');
   const [outcome, setOutcome] = useState<string>('Horneado correcto');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [lines, setLines] = useState<Array<{ productId: string; recipesCount: number }>>([]);
+  const [lines, setLines] = useState<OrderLineDraft[]>([]);
   const [force, setForce] = useState(false);
 
   const [calculation, setCalculation] = useState<OrderCalculationResult | null>(null);
@@ -129,7 +99,19 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
       const prodsData = await api.products.getAll();
       setProducts(prodsData);
       if (prodsData.length > 0) {
-        setLines(prev => (prev.length === 0 ? [{ productId: prodsData[0].id, recipesCount: 1 }] : prev));
+        const first = prodsData[0];
+        setLines(prev =>
+          prev.length === 0
+            ? [
+                {
+                  productId: first.id,
+                  recipesCount: 1,
+                  usableYield: computeExpectedYield(first, 1),
+                  usableYieldCustom: false
+                }
+              ]
+            : prev
+        );
       }
     } catch (err: any) {
       setError(err.message || 'Error al cargar recetas');
@@ -166,9 +148,21 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
     fetchDailySummary();
   }, [fetchDailySummary]);
 
+  // Clave solo con producto y porción para no recalcular insumos al editar la cantidad aprovechable
+  const calculationInputKey = useMemo(
+    () =>
+      lines
+        .filter(l => l.productId && l.recipesCount > 0)
+        .map(l => `${l.productId}:${l.recipesCount}`)
+        .join('|'),
+    [lines]
+  );
+
   // Cálculo en vivo de insumos según recetas completas o medias recetas elegidas
   useEffect(() => {
-    const validLines = lines.filter(l => l.productId && l.recipesCount > 0);
+    const validLines = lines
+      .filter(l => l.productId && l.recipesCount > 0)
+      .map(l => ({ productId: l.productId, recipesCount: l.recipesCount }));
     if (validLines.length === 0) {
       setCalculation(null);
       return;
@@ -187,24 +181,87 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
     }, 220);
 
     return () => clearTimeout(timer);
-  }, [lines]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calculationInputKey]);
 
   const handleAddLine = () => {
     if (products.length === 0) return;
-    setLines(prev => [...prev, { productId: products[0].id, recipesCount: 1 }]);
+    const first = products[0];
+    setLines(prev => [
+      ...prev,
+      {
+        productId: first.id,
+        recipesCount: 1,
+        usableYield: computeExpectedYield(first, 1),
+        usableYieldCustom: false
+      }
+    ]);
   };
 
   const handleRemoveLine = (index: number) => {
     setLines(prev => {
       const updated = prev.filter((_, idx) => idx !== index);
-      return updated.length > 0 ? updated : [{ productId: products[0]?.id || '', recipesCount: 1 }];
+      if (updated.length > 0) return updated;
+      const first = products[0];
+      return [
+        {
+          productId: first?.id || '',
+          recipesCount: 1,
+          usableYield: computeExpectedYield(first, 1),
+          usableYieldCustom: false
+        }
+      ];
     });
   };
 
   const handleLineChange = (index: number, field: 'productId' | 'recipesCount', value: any) => {
     setLines(prev => {
       const updated = [...prev];
-      updated[index] = { ...updated[index], [field]: value };
+      const current = updated[index];
+      if (!current) return prev;
+
+      if (field === 'productId') {
+        const nextProduct = products.find(p => p.id === value);
+        updated[index] = {
+          ...current,
+          productId: value,
+          usableYield: computeExpectedYield(nextProduct, current.recipesCount),
+          usableYieldCustom: false
+        };
+      } else {
+        const nextCount = Number(value) || 0;
+        const selectedProduct = products.find(p => p.id === current.productId);
+        updated[index] = {
+          ...current,
+          recipesCount: nextCount,
+          usableYield: current.usableYieldCustom
+            ? current.usableYield
+            : computeExpectedYield(selectedProduct, nextCount)
+        };
+      }
+      return updated;
+    });
+  };
+
+  const handleUsableYieldChange = (index: number, value: number, rawString: string) => {
+    setLines(prev => {
+      const updated = [...prev];
+      const current = updated[index];
+      if (!current) return prev;
+
+      if (rawString === '') {
+        updated[index] = {
+          ...current,
+          usableYield: undefined,
+          usableYieldCustom: false
+        };
+      } else {
+        updated[index] = {
+          ...current,
+          usableYield: Math.max(0, round2(value)),
+          usableYieldCustom: true
+        };
+      }
       return updated;
     });
   };
@@ -216,7 +273,17 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
   const handleSubmitOrder = async () => {
     setError(null);
     setSuccessMessage(null);
-    const validLines = lines.filter(l => l.productId && l.recipesCount > 0);
+    const validLines = lines
+      .filter(l => l.productId && l.recipesCount > 0)
+      .map(l => {
+        const prod = products.find(p => p.id === l.productId);
+        const expectedYield = computeExpectedYield(prod, l.recipesCount);
+        return {
+          productId: l.productId,
+          recipesCount: l.recipesCount,
+          usableYield: l.usableYield !== undefined ? l.usableYield : expectedYield
+        };
+      });
 
     if (validLines.length === 0) {
       setError('Agrega al menos un producto horneado con cantidad mayor a 0');
@@ -254,7 +321,15 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
       setSelectedTags([]);
       setForce(false);
       if (products.length > 0) {
-        setLines([{ productId: products[0].id, recipesCount: 1 }]);
+        const first = products[0];
+        setLines([
+          {
+            productId: first.id,
+            recipesCount: 1,
+            usableYield: computeExpectedYield(first, 1),
+            usableYieldCustom: false
+          }
+        ]);
       }
       setPage(1);
       await fetchDailySummary();
@@ -434,9 +509,16 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
             {lines.map((line, idx) => {
               const selectedProduct = products.find(p => p.id === line.productId);
-              const yieldTotal = selectedProduct
-                ? Math.round(selectedProduct.yieldQuantity * line.recipesCount * 100) / 100
-                : 0;
+              const yieldTotal = computeExpectedYield(selectedProduct, line.recipesCount);
+              const unitLabel = selectedProduct?.yieldUnit || 'unidades';
+              const effectiveUsable = line.usableYield !== undefined ? line.usableYield : yieldTotal;
+              const diff = round2(effectiveUsable - yieldTotal);
+              const yieldPct = yieldTotal > 0 ? Math.round((effectiveUsable / yieldTotal) * 100) : 100;
+
+              const productSelectId = `${linesIdPrefix}-product-${idx}`;
+              const recipesInputId = `${linesIdPrefix}-recipes-${idx}`;
+              const usableInputId = `${linesIdPrefix}-usable-${idx}`;
+              const usableHelpId = `${linesIdPrefix}-usable-help-${idx}`;
 
               return (
                 <div
@@ -444,7 +526,7 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '0.5rem',
+                    gap: '0.55rem',
                     padding: '0.65rem 0.75rem',
                     borderRadius: 'var(--radius-sm)',
                     background: 'var(--bg-subtle)',
@@ -453,6 +535,7 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                     <select
+                      id={productSelectId}
                       aria-label={`Producto línea ${idx + 1}`}
                       style={{ flex: '1 1 180px', minWidth: 0 }}
                       value={line.productId}
@@ -466,6 +549,7 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                     </select>
 
                     <NumericInput
+                      id={recipesInputId}
                       aria-label={`Cantidad de recetas línea ${idx + 1}`}
                       style={{ width: '78px', textAlign: 'center' }}
                       value={line.recipesCount}
@@ -503,7 +587,59 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
 
                     <span className="chip" style={{ fontSize: '0.775rem', fontVariantNumeric: 'tabular-nums' }}>
                       {formatRecipeFraction(line.recipesCount)} = <b>{yieldTotal.toLocaleString('es-BO')}</b>{' '}
-                      {selectedProduct?.yieldUnit || ''}
+                      {unitLabel} esperadas
+                    </span>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.5rem',
+                      flexWrap: 'wrap',
+                      paddingTop: '0.45rem',
+                      borderTop: '1px dashed var(--bd)'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <label
+                        htmlFor={usableInputId}
+                        style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--fg)', cursor: 'pointer' }}
+                      >
+                        Cantidad aprovechable ({unitLabel}):
+                      </label>
+                      <NumericInput
+                        id={usableInputId}
+                        aria-describedby={usableHelpId}
+                        style={{ width: '88px', textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}
+                        value={line.usableYield}
+                        onChange={(val, raw) => handleUsableYieldChange(idx, val, raw)}
+                        placeholder={String(yieldTotal)}
+                        min={0}
+                        decimalScale={2}
+                      />
+                    </div>
+
+                    <span
+                      id={usableHelpId}
+                      style={{
+                        fontSize: '0.775rem',
+                        fontVariantNumeric: 'tabular-nums',
+                        fontWeight: 500,
+                        color:
+                          diff < 0
+                            ? 'var(--amber-fg)'
+                            : diff > 0
+                            ? 'var(--gf)'
+                            : 'var(--mu)'
+                      }}
+                    >
+                      {diff < 0
+                        ? `⚠️ ${effectiveUsable.toLocaleString('es-BO')} / ${yieldTotal.toLocaleString('es-BO')} (${Math.abs(diff).toLocaleString('es-BO')} de merma · ${yieldPct}%)`
+                        : diff > 0
+                        ? `✨ ${effectiveUsable.toLocaleString('es-BO')} / ${yieldTotal.toLocaleString('es-BO')} (+${diff.toLocaleString('es-BO')} extra · ${yieldPct}%)`
+                        : `✓ ${effectiveUsable.toLocaleString('es-BO')} / ${yieldTotal.toLocaleString('es-BO')} (100% aprovechable)`}
                     </span>
                   </div>
                 </div>
@@ -662,7 +798,7 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
               className="sec"
               style={{ fontSize: '0.8rem', padding: '0.35rem 0.65rem', minBlockSize: '32px' }}
               onClick={() => {
-                setFilterDate(new Date().toISOString().split('T')[0]);
+                setFilterDate(toUTCDateStr());
                 setPage(1);
               }}
             >
@@ -763,16 +899,21 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                       Horneado en la fecha
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
-                      {day.productsSummary.map(prod => (
-                        <span key={prod.productId} className="chip on" style={{ fontSize: '0.825rem' }}>
-                          <b>{prod.productName}</b>
-                          <span>·</span>
-                          <span>{formatRecipeFraction(prod.totalRecipes)}</span>
-                          <span className="m" style={{ color: 'inherit', opacity: 0.85 }}>
-                            ({prod.totalYield.toLocaleString('es-BO')} {prod.yieldUnit})
+                      {day.productsSummary.map(prod => {
+                        const hasDiff = Math.abs(prod.totalUsableYield - prod.totalYield) > 0.001;
+                        return (
+                          <span key={prod.productId} className="chip on" style={{ fontSize: '0.825rem' }}>
+                            <b>{prod.productName}</b>
+                            <span>·</span>
+                            <span>{formatRecipeFraction(prod.totalRecipes)}</span>
+                            <span className="m" style={{ color: 'inherit', opacity: 0.9 }}>
+                              {hasDiff
+                                ? `(${prod.totalUsableYield.toLocaleString('es-BO')} / ${prod.totalYield.toLocaleString('es-BO')} ${prod.yieldUnit} aprovechables)`
+                                : `(${prod.totalUsableYield.toLocaleString('es-BO')} ${prod.yieldUnit} aprovechables)`}
+                            </span>
                           </span>
-                        </span>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -803,10 +944,7 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                         Detalle de tandas registradas el {day.date.split('-').reverse().join('/')}:
                       </div>
                       {day.orders.map((o, i) => {
-                        const createdTime = new Date(o.createdAt).toLocaleTimeString('es-BO', {
-                          hour: '2-digit',
-                          minute: '2-digit'
-                        });
+                        const createdTime = formatUTCTime(o.createdAt);
                         const authorLabel = o.createdByName
                           ? `${o.createdByName}${o.createdByUsername ? ` (@${o.createdByUsername})` : ''}`
                           : 'Sistema';
@@ -827,7 +965,13 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
 
                               <div className="m" style={{ fontSize: '0.785rem', marginTop: '0.25rem' }}>
                                 {o.items
-                                  .map(it => `${it.productName} (${formatRecipeFraction(it.recipesCount)})`)
+                                  .map(it => {
+                                    const hasDiff = Math.abs(it.usableYield - it.yieldTotal) > 0.001;
+                                    const yieldLabel = hasDiff
+                                      ? `${it.usableYield.toLocaleString('es-BO')} / ${it.yieldTotal.toLocaleString('es-BO')} ${it.yieldUnit} aprovechables`
+                                      : `${it.usableYield.toLocaleString('es-BO')} ${it.yieldUnit} aprovechables`;
+                                    return `${it.productName} (${formatRecipeFraction(it.recipesCount)} · ${yieldLabel})`;
+                                  })
                                   .join(', ')}
                               </div>
 

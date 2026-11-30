@@ -32,26 +32,18 @@ class AuthService {
     }
   }
 
-  public generateToken(user: UserPayload): string {
+  public generateToken(user: Pick<UserPayload, 'id'>): string {
     return jwt.sign(
       {
-        id: user.id,
-        email: user.email,
-        username: user.username,
-        name: user.name,
-        mustChangePassword: Boolean(user.mustChangePassword),
-        role: user.role,
-        roleIds: user.roleIds,
-        roleNames: user.roleNames,
-        permissions: user.permissions
+        id: user.id
       },
       JWT_SECRET,
       { expiresIn: JWT_EXPIRES_IN }
     );
   }
 
-  public verifyToken(token: string): UserPayload {
-    return jwt.verify(token, JWT_SECRET) as UserPayload;
+  public verifyToken(token: string): { id: string } {
+    return jwt.verify(token, JWT_SECRET) as { id: string };
   }
 
   // ==========================================

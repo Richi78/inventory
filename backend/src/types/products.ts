@@ -38,6 +38,7 @@ export interface UpdateProductDTO {
 export interface OrderItemLineDTO {
   productId: string;
   recipesCount: number;
+  usableYield?: number;
 }
 
 export interface CreateProductionOrderDTO {
@@ -83,6 +84,7 @@ export interface ProductionOrderDetail {
     productName: string;
     recipesCount: number;
     yieldTotal: number;
+    usableYield: number;
     yieldUnit: string;
   }>;
   consumptions: Array<{
@@ -104,6 +106,7 @@ export interface DailyOrderSummary {
     productName: string;
     totalRecipes: number;
     totalYield: number;
+    totalUsableYield: number;
     yieldUnit: string;
   }>;
   consumptionsSummary: Array<{
@@ -124,4 +127,66 @@ export interface PaginatedDailyOrdersResult {
     totalPages: number;
     totalOrders: number;
   };
+}
+
+export interface ProductionReportProductRow {
+  productId: string;
+  productName: string;
+  yieldUnit: string;
+  batchesCount: number;
+  totalRecipes: number;
+  totalExpectedYield: number;
+  totalUsableYield: number;
+  totalLoss: number;
+  totalExtra: number;
+  efficiencyPct: number;
+}
+
+export interface ProductionReportUnitTotal {
+  unit: string;
+  expected: number;
+  usable: number;
+  loss: number;
+  extra: number;
+  efficiencyPct: number;
+}
+
+export interface ProductionReportBatch {
+  id: string;
+  date: string;
+  outcome: string;
+  notes?: string;
+  tags: string[];
+  createdByName?: string;
+  createdByUsername?: string;
+  createdAt: string;
+  items: Array<{
+    productId: string;
+    productName: string;
+    recipesCount: number;
+    yieldTotal: number;
+    usableYield: number;
+    loss: number;
+    extra: number;
+    yieldUnit: string;
+  }>;
+}
+
+export interface ProductionReportResult {
+  range: {
+    fromDate?: string;
+    toDate?: string;
+    outcome?: string;
+  };
+  totals: {
+    daysCount: number;
+    ordersCount: number;
+    okOrdersCount: number;
+    issueOrdersCount: number;
+    totalRecipesBaked: number;
+    overallEfficiencyPct: number;
+    unitTotals: ProductionReportUnitTotal[];
+  };
+  products: ProductionReportProductRow[];
+  batches: ProductionReportBatch[];
 }

@@ -2,16 +2,38 @@ import { Request, Response, NextFunction } from 'express';
 import { authService } from '../services/auth.service.js';
 import { UserRole } from '../types/auth.js';
 
+export const AUTH_COOKIE_NAME = 'inventory_token';
+
+function extractCookieToken(cookieHeader: string | undefined): string | null {
+  if (!cookieHeader) return null;
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = pair.slice(0, eqIdx).trim();
+    if (key === AUTH_COOKIE_NAME) {
+      const rawVal = pair.slice(eqIdx + 1).trim();
+      try {
+        return decodeURIComponent(rawVal) || null;
+      } catch {
+        return rawVal || null;
+      }
+    }
+  }
+  return null;
+}
+
 export async function authenticateToken(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.startsWith('Bearer ')
-    ? authHeader.slice(7).trim()
-    : null;
+  const bearerToken =
+    authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+  const cookieToken = extractCookieToken(req.headers.cookie);
+  const token = bearerToken || cookieToken;
 
   if (!token) {
     res.status(401).json({
       success: false,
-      error: 'Acceso no autorizado: Token no proporcionado en el encabezado Authorization'
+      error: 'Acceso no autorizado: Sesión no iniciada o token ausente'
     });
     return;
   }

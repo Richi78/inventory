@@ -67,7 +67,8 @@ export const productFormSchema = z.object({
 
 export const orderItemLineSchema = z.object({
   productId: z.string().trim().min(1, 'Selecciona un producto'),
-  recipesCount: z.number({ message: 'Ingresa un número válido' }).positive('Las recetas deben ser mayor a 0')
+  recipesCount: z.number({ message: 'Ingresa un número válido' }).positive('Las recetas deben ser mayor a 0'),
+  usableYield: z.number({ message: 'Ingresa un número válido' }).min(0, 'No puede ser negativo').optional()
 });
 
 export const productionOrderFormSchema = z.object({

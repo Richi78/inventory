@@ -7,7 +7,11 @@ import {
   InventoryRequirement,
   ProductionOrderDetail,
   DailyOrderSummary,
-  PaginatedDailyOrdersResult
+  PaginatedDailyOrdersResult,
+  ProductionReportResult,
+  ProductionReportProductRow,
+  ProductionReportUnitTotal,
+  ProductionReportBatch
 } from '../types/products.js';
 import { seedProducts, SeedProduct } from '../data/seedProducts.js';
 import { inventoryService } from './inventory.service.js';
@@ -296,10 +300,19 @@ class ProductsService {
             createdById: dto.createdById || null,
             createdByName: dto.createdByName || null,
             items: {
-              create: dto.items.map(i => ({
-                productId: i.productId,
-                recipesCount: i.recipesCount
-              }))
+              create: dto.items.map(i => {
+                const product = prodMap.get(i.productId);
+                const expectedYield = round2((product?.yieldQuantity || 0) * i.recipesCount);
+                const usableYield =
+                  i.usableYield !== undefined && i.usableYield !== null
+                    ? round2(i.usableYield)
+                    : expectedYield;
+                return {
+                  productId: i.productId,
+                  recipesCount: i.recipesCount,
+                  usableYield
+                };
+              })
             }
           }
         });
@@ -376,11 +389,17 @@ class ProductsService {
       createdAt: new Date().toISOString(),
       items: dto.items.map(itemLine => {
         const p = prodMap.get(itemLine.productId);
+        const yieldTotal = round2((p?.yieldQuantity || 0) * itemLine.recipesCount);
+        const usableYield =
+          itemLine.usableYield !== undefined && itemLine.usableYield !== null
+            ? round2(itemLine.usableYield)
+            : yieldTotal;
         return {
           productId: itemLine.productId,
           productName: p?.name || '(Producto eliminado)',
           recipesCount: itemLine.recipesCount,
-          yieldTotal: (p?.yieldQuantity || 0) * itemLine.recipesCount,
+          yieldTotal,
+          usableYield,
           yieldUnit: p?.yieldUnit || 'unidades'
         };
       }),
@@ -403,13 +422,21 @@ class ProductsService {
       createdByName: o.createdBy?.name || o.createdByName || undefined,
       createdByUsername: o.createdBy?.username || undefined,
       createdAt: o.createdAt.toISOString(),
-      items: o.items.map((it: any) => ({
-        productId: it.productId,
-        productName: it.product.name,
-        recipesCount: round2(it.recipesCount),
-        yieldTotal: round2(it.product.yieldQuantity * it.recipesCount),
-        yieldUnit: it.product.yieldUnit
-      })),
+      items: o.items.map((it: any) => {
+        const yieldTotal = round2(it.product.yieldQuantity * it.recipesCount);
+        const usableYield =
+          it.usableYield !== null && it.usableYield !== undefined
+            ? round2(it.usableYield)
+            : yieldTotal;
+        return {
+          productId: it.productId,
+          productName: it.product.name,
+          recipesCount: round2(it.recipesCount),
+          yieldTotal,
+          usableYield,
+          yieldUnit: it.product.yieldUnit
+        };
+      }),
       consumptions: o.consumptions.map((c: any) => ({
         itemId: c.itemId,
         itemName: c.item.name,
@@ -458,7 +485,14 @@ class ProductsService {
       const dayOrders = dayMap.get(date)!;
       const productAgg = new Map<
         string,
-        { productId: string; productName: string; totalRecipes: number; totalYield: number; yieldUnit: string }
+        {
+          productId: string;
+          productName: string;
+          totalRecipes: number;
+          totalYield: number;
+          totalUsableYield: number;
+          yieldUnit: string;
+        }
       >();
       const consumptionAgg = new Map<
         string,
@@ -473,12 +507,14 @@ class ProductsService {
           if (prev) {
             prev.totalRecipes = round2(prev.totalRecipes + it.recipesCount);
             prev.totalYield = round2(prev.totalYield + it.yieldTotal);
+            prev.totalUsableYield = round2(prev.totalUsableYield + it.usableYield);
           } else {
             productAgg.set(it.productId, {
               productId: it.productId,
               productName: it.productName,
               totalRecipes: round2(it.recipesCount),
               totalYield: round2(it.yieldTotal),
+              totalUsableYield: round2(it.usableYield),
               yieldUnit: it.yieldUnit
             });
           }
@@ -618,6 +654,202 @@ class ProductsService {
         totalOrders: allOrders.length
       }
     };
+  }
+
+  private buildProductionReport(
+    orders: Array<Omit<ProductionOrderDetail, 'consumptions'>>,
+    range: { fromDate?: string; toDate?: string; outcome?: string }
+  ): ProductionReportResult {
+    const productAgg = new Map<string, ProductionReportProductRow & { orderIds: Set<string> }>();
+    const unitAgg = new Map<string, ProductionReportUnitTotal>();
+    const daysSet = new Set<string>();
+
+    let okOrdersCount = 0;
+    let totalRecipesBaked = 0;
+    let grandExpected = 0;
+    let grandUsable = 0;
+
+    const batches: ProductionReportBatch[] = orders.map(ord => {
+      daysSet.add(ord.date);
+      if ((ord.outcome || 'Horneado correcto') === 'Horneado correcto') {
+        okOrdersCount++;
+      }
+
+      const mappedItems = ord.items.map(it => {
+        const loss = Math.max(0, round2(it.yieldTotal - it.usableYield));
+        const extra = Math.max(0, round2(it.usableYield - it.yieldTotal));
+
+        totalRecipesBaked += it.recipesCount;
+        grandExpected += it.yieldTotal;
+        grandUsable += it.usableYield;
+
+        const existingProd = productAgg.get(it.productId);
+        if (existingProd) {
+          existingProd.orderIds.add(ord.id);
+          existingProd.batchesCount = existingProd.orderIds.size;
+          existingProd.totalRecipes = round2(existingProd.totalRecipes + it.recipesCount);
+          existingProd.totalExpectedYield = round2(existingProd.totalExpectedYield + it.yieldTotal);
+          existingProd.totalUsableYield = round2(existingProd.totalUsableYield + it.usableYield);
+          existingProd.totalLoss = round2(existingProd.totalLoss + loss);
+          existingProd.totalExtra = round2(existingProd.totalExtra + extra);
+          existingProd.efficiencyPct =
+            existingProd.totalExpectedYield > 0
+              ? Math.round((existingProd.totalUsableYield / existingProd.totalExpectedYield) * 1000) / 10
+              : 100;
+        } else {
+          productAgg.set(it.productId, {
+            productId: it.productId,
+            productName: it.productName,
+            yieldUnit: it.yieldUnit,
+            batchesCount: 1,
+            orderIds: new Set([ord.id]),
+            totalRecipes: round2(it.recipesCount),
+            totalExpectedYield: round2(it.yieldTotal),
+            totalUsableYield: round2(it.usableYield),
+            totalLoss: loss,
+            totalExtra: extra,
+            efficiencyPct:
+              it.yieldTotal > 0 ? Math.round((it.usableYield / it.yieldTotal) * 1000) / 10 : 100
+          });
+        }
+
+        const existingUnit = unitAgg.get(it.yieldUnit);
+        if (existingUnit) {
+          existingUnit.expected = round2(existingUnit.expected + it.yieldTotal);
+          existingUnit.usable = round2(existingUnit.usable + it.usableYield);
+          existingUnit.loss = round2(existingUnit.loss + loss);
+          existingUnit.extra = round2(existingUnit.extra + extra);
+          existingUnit.efficiencyPct =
+            existingUnit.expected > 0
+              ? Math.round((existingUnit.usable / existingUnit.expected) * 1000) / 10
+              : 100;
+        } else {
+          unitAgg.set(it.yieldUnit, {
+            unit: it.yieldUnit,
+            expected: round2(it.yieldTotal),
+            usable: round2(it.usableYield),
+            loss,
+            extra,
+            efficiencyPct:
+              it.yieldTotal > 0 ? Math.round((it.usableYield / it.yieldTotal) * 1000) / 10 : 100
+          });
+        }
+
+        return {
+          productId: it.productId,
+          productName: it.productName,
+          recipesCount: it.recipesCount,
+          yieldTotal: it.yieldTotal,
+          usableYield: it.usableYield,
+          loss,
+          extra,
+          yieldUnit: it.yieldUnit
+        };
+      });
+
+      return {
+        id: ord.id,
+        date: ord.date,
+        outcome: ord.outcome || 'Horneado correcto',
+        notes: ord.notes,
+        tags: ord.tags || [],
+        createdByName: ord.createdByName,
+        createdByUsername: ord.createdByUsername,
+        createdAt: ord.createdAt,
+        items: mappedItems
+      };
+    });
+
+    const products: ProductionReportProductRow[] = Array.from(productAgg.values())
+      .map(({ orderIds: _omit, ...row }) => row)
+      .sort((a, b) => b.totalRecipes - a.totalRecipes || a.productName.localeCompare(b.productName));
+
+    const unitTotals = Array.from(unitAgg.values()).sort((a, b) => a.unit.localeCompare(b.unit));
+
+    return {
+      range,
+      totals: {
+        daysCount: daysSet.size,
+        ordersCount: orders.length,
+        okOrdersCount,
+        issueOrdersCount: orders.length - okOrdersCount,
+        totalRecipesBaked: round2(totalRecipesBaked),
+        overallEfficiencyPct:
+          grandExpected > 0 ? Math.round((grandUsable / grandExpected) * 1000) / 10 : 100,
+        unitTotals
+      },
+      products,
+      batches
+    };
+  }
+
+  public async getProductionReport(options?: {
+    fromDate?: string;
+    toDate?: string;
+    outcome?: string;
+  }): Promise<ProductionReportResult> {
+    const fromDate = options?.fromDate || undefined;
+    const toDate = options?.toDate || undefined;
+    const outcome = options?.outcome || undefined;
+    const prisma = getPrisma();
+
+    if (prisma) {
+      const where: any = {};
+      if (fromDate || toDate) {
+        where.date = {};
+        if (fromDate) where.date.gte = fromDate;
+        if (toDate) where.date.lte = toDate;
+      }
+      if (outcome) {
+        where.outcome = outcome;
+      }
+
+      const orders = await prisma.productionOrder.findMany({
+        where,
+        include: {
+          createdBy: { select: { id: true, name: true, username: true } },
+          items: { include: { product: true } }
+        },
+        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }]
+      });
+
+      const mapped = orders.map(o => ({
+        id: o.id,
+        date: o.date,
+        notes: o.notes || undefined,
+        outcome: o.outcome || 'Horneado correcto',
+        tags: Array.isArray(o.tags) ? o.tags : [],
+        createdById: o.createdById || undefined,
+        createdByName: o.createdBy?.name || o.createdByName || undefined,
+        createdByUsername: o.createdBy?.username || undefined,
+        createdAt: o.createdAt.toISOString(),
+        items: o.items.map((it: any) => {
+          const yieldTotal = round2(it.product.yieldQuantity * it.recipesCount);
+          const usableYield =
+            it.usableYield !== null && it.usableYield !== undefined
+              ? round2(it.usableYield)
+              : yieldTotal;
+          return {
+            productId: it.productId,
+            productName: it.product.name,
+            recipesCount: round2(it.recipesCount),
+            yieldTotal,
+            usableYield,
+            yieldUnit: it.product.yieldUnit
+          };
+        })
+      }));
+
+      return this.buildProductionReport(mapped, { fromDate, toDate, outcome });
+    }
+
+    // Fallback en memoria
+    let allOrders = await this.getAllOrders();
+    if (fromDate) allOrders = allOrders.filter(o => o.date >= fromDate);
+    if (toDate) allOrders = allOrders.filter(o => o.date <= toDate);
+    if (outcome) allOrders = allOrders.filter(o => o.outcome === outcome);
+
+    return this.buildProductionReport(allOrders, { fromDate, toDate, outcome });
   }
 
   public async getOrderById(id: string): Promise<ProductionOrderDetail | undefined> {

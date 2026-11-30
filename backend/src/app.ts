@@ -12,10 +12,11 @@ import { errorHandler } from './middleware/errorHandler.js';
 export function createApp(): Express {
   const app = express();
 
-  // Configuración de CORS
-  const corsOrigin = process.env.CORS_ORIGIN || '*';
+  // Configuración de CORS (permite cookies HttpOnly desde el frontend)
+  const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
   app.use(cors({
-    origin: corsOrigin === '*' ? '*' : corsOrigin.split(','),
+    origin: corsOrigin === '*' ? true : corsOrigin.split(',').map(o => o.trim()),
+    credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
   }));

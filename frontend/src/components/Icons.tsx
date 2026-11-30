@@ -181,3 +181,12 @@ export const IconMenu: React.FC<IconProps> = ({ size = 17, className }) => (
     <line x1="4" x2="20" y1="18" y2="18" />
   </svg>
 );
+
+export const IconReport: React.FC<IconProps> = ({ size = 18, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M3 3v18h18" />
+    <path d="M18 17V9" />
+    <path d="M13 17V5" />
+    <path d="M8 17v-3" />
+  </svg>
+);

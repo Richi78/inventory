@@ -21,7 +21,8 @@ export const updateProductSchema = z.object({
 
 export const orderItemLineSchema = z.object({
   productId: z.string().trim().min(1, 'El ID del producto es obligatorio'),
-  recipesCount: z.number().positive('La cantidad de recetas debe ser mayor a 0')
+  recipesCount: z.number().positive('La cantidad de recetas debe ser mayor a 0'),
+  usableYield: z.number().min(0, 'La cantidad aprovechable no puede ser negativa').optional()
 });
 
 export const calculateOrderSchema = z.object({

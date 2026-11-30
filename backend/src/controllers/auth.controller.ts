@@ -1,12 +1,25 @@
-import { Request, Response, NextFunction } from 'express';
+import { Request, Response, NextFunction, CookieOptions } from 'express';
 import { authService } from '../services/auth.service.js';
 import { APP_PERMISSIONS } from '../types/auth.js';
+import { AUTH_COOKIE_NAME } from '../middleware/auth.js';
+
+const AUTH_COOKIE_MAX_AGE_MS = 8 * 60 * 60 * 1000; // 8 horas (igual al TTL del JWT)
+
+function getAuthCookieOptions(): CookieOptions {
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+    maxAge: AUTH_COOKIE_MAX_AGE_MS
+  };
+}
 
 export class AuthController {
   // ==========================================
   // AUTENTICACIÓN
   // ==========================================
-  public async login(req: Request, res: Response, next: NextFunction): Promise<void> {
+  public async login(req: Request, res: Response, _next: NextFunction): Promise<void> {
     try {
       const { identifier, email, username, password } = req.body;
       const loginIdentifier = identifier || email || username;
@@ -25,10 +38,12 @@ export class AuthController {
         username: loginIdentifier,
         password
       });
+
+      res.cookie(AUTH_COOKIE_NAME, result.token, getAuthCookieOptions());
       res.json({
         success: true,
         message: 'Sesión iniciada con éxito',
-        data: result
+        data: { user: result.user }
       });
     } catch (error: any) {
       res.status(401).json({
@@ -36,6 +51,15 @@ export class AuthController {
         error: error.message || 'Error al iniciar sesión'
       });
     }
+  }
+
+  public logout(_req: Request, res: Response): void {
+    const { maxAge: _maxAge, ...clearOptions } = getAuthCookieOptions();
+    res.clearCookie(AUTH_COOKIE_NAME, clearOptions);
+    res.json({
+      success: true,
+      message: 'Sesión cerrada con éxito'
+    });
   }
 
   public async register(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -253,10 +277,11 @@ export class AuthController {
       }
       const { newPassword } = req.body;
       const result = await authService.changePassword(req.user.id, newPassword);
+      res.cookie(AUTH_COOKIE_NAME, result.token, getAuthCookieOptions());
       res.json({
         success: true,
         message: 'Contraseña actualizada con éxito',
-        data: result
+        data: { user: result.user }
       });
     } catch (error: any) {
       res.status(400).json({
