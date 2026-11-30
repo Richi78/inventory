@@ -3,19 +3,20 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const databaseUrl = process.env.DATABASE_URL || '';
+declare global {
+  var __celiciosaPrisma: PrismaClient | undefined;
+}
 
 export const isDatabaseConfigured = (): boolean => {
+  const databaseUrl = process.env.DATABASE_URL || '';
   return Boolean(
     databaseUrl &&
-    databaseUrl.startsWith('postgres') &&
-    !databaseUrl.includes('[password]') &&
-    !databaseUrl.includes('[YOUR-PASSWORD]') &&
-    !databaseUrl.includes('[tu-proyecto]')
+      databaseUrl.startsWith('postgres') &&
+      !databaseUrl.includes('[password]') &&
+      !databaseUrl.includes('[YOUR-PASSWORD]') &&
+      !databaseUrl.includes('[tu-proyecto]')
   );
 };
-
-let prismaInstance: PrismaClient | null = null;
 
 export function getPrisma(): PrismaClient | null {
   if (!isDatabaseConfigured()) {
@@ -25,17 +26,18 @@ export function getPrisma(): PrismaClient | null {
     return null;
   }
 
-  if (!prismaInstance) {
-    prismaInstance = new PrismaClient({
+  if (!globalThis.__celiciosaPrisma) {
+    globalThis.__celiciosaPrisma = new PrismaClient({
       log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error']
     });
   }
 
-  return prismaInstance;
+  return globalThis.__celiciosaPrisma;
 }
 
 export async function disconnectPrisma(): Promise<void> {
-  if (prismaInstance) {
-    await prismaInstance.$disconnect();
+  if (globalThis.__celiciosaPrisma) {
+    await globalThis.__celiciosaPrisma.$disconnect();
+    globalThis.__celiciosaPrisma = undefined;
   }
 }
