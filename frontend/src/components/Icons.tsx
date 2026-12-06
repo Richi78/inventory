@@ -190,3 +190,16 @@ export const IconReport: React.FC<IconProps> = ({ size = 18, className }) => (
     <path d="M8 17v-3" />
   </svg>
 );
+
+export const IconArrowLeft: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="m12 19-7-7 7-7" />
+    <path d="M19 12H5" />
+  </svg>
+);
+
+export const IconChevronRight: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="m9 18 6-6-6-6" />
+  </svg>
+);

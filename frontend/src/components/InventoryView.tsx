@@ -1,8 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import type { InventoryItem, InventoryCategory, StockStatus } from '../types/index.js';
+import type {
+  InventoryItem,
+  InventoryCategory,
+  StockStatus,
+  StockAdjustmentPayload
+} from '../types/index.js';
+import type { ItemFormData } from '../validators/schemas.js';
 import { useAuth } from '../context/AuthContext.js';
-import { api } from '../services/api.js';
+import { useInventoryStore } from '../stores/inventoryStore.js';
 import { ConfirmModal } from './ConfirmModal.js';
+import { ItemModal } from './ItemModal.js';
+import { StockModal } from './StockModal.js';
 import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
 import {
@@ -14,13 +22,6 @@ import {
   IconAlert,
   IconClose
 } from './Icons.js';
-
-interface InventoryViewProps {
-  onNewItem: () => void;
-  onEditItem: (item: InventoryItem) => void;
-  onAdjustStock: (item: InventoryItem, type: 'in' | 'out') => void;
-  refreshTrigger: number;
-}
 
 const CATEGORIES: InventoryCategory[] = ['Ingrediente', 'Material', 'Limpieza', 'Otros'];
 const STATUS_LABELS: Record<StockStatus, string> = {
@@ -35,18 +36,20 @@ const STATUS_METER_COLORS: Record<StockStatus, string> = {
   abastecido: 'var(--ac)'
 };
 
-export const InventoryView: React.FC<InventoryViewProps> = ({
-  onNewItem,
-  onEditItem,
-  onAdjustStock,
-  refreshTrigger
-}) => {
+export const InventoryView: React.FC = () => {
   const { isAdmin, hasPermission } = useAuth();
   const canManage = hasPermission('inventory:manage');
   const canAdjust = hasPermission('inventory:adjust');
-  const [items, setItems] = useState<InventoryItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+
+  const items = useInventoryStore(state => state.items);
+  const loading = useInventoryStore(state => state.loading);
+  const loaded = useInventoryStore(state => state.loaded);
+  const error = useInventoryStore(state => state.error);
+  const fetchItems = useInventoryStore(state => state.fetchItems);
+  const createItem = useInventoryStore(state => state.createItem);
+  const updateItem = useInventoryStore(state => state.updateItem);
+  const adjustStock = useInventoryStore(state => state.adjustStock);
+  const deleteItem = useInventoryStore(state => state.deleteItem);
 
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -54,29 +57,49 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [groupPages, setGroupPages] = useState<Record<string, number>>({});
   const [pageSize, setPageSize] = useState(10);
 
+  const [isItemModalOpen, setIsItemModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
+  const [stockModalItem, setStockModalItem] = useState<InventoryItem | null>(null);
+  const [stockModalType, setStockModalType] = useState<'in' | 'out'>('in');
   const [itemToDelete, setItemToDelete] = useState<InventoryItem | null>(null);
 
-  const fetchItems = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await api.items.getAll();
-      setItems(data);
-    } catch (err: any) {
-      setError(err.message || 'Error al cargar el inventario');
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    void fetchItems();
+  }, [fetchItems]);
+
+  const handleOpenNewItem = () => {
+    if (!canManage) return;
+    setEditingItem(null);
+    setIsItemModalOpen(true);
+  };
+
+  const handleOpenEditItem = (item: InventoryItem) => {
+    if (!canManage) return;
+    setEditingItem(item);
+    setIsItemModalOpen(true);
+  };
+
+  const handleSaveItem = async (data: ItemFormData) => {
+    if (editingItem) {
+      await updateItem(editingItem.id, data);
+    } else {
+      await createItem(data);
     }
   };
 
-  useEffect(() => {
-    fetchItems();
-  }, [refreshTrigger]);
+  const handleOpenStockAdjust = (item: InventoryItem, type: 'in' | 'out') => {
+    setStockModalItem(item);
+    setStockModalType(type);
+  };
+
+  const handleConfirmStockAdjust = async (payload: StockAdjustmentPayload) => {
+    if (!stockModalItem) return;
+    await adjustStock(stockModalItem.id, payload);
+  };
 
   const confirmDelete = async () => {
     if (!itemToDelete) return;
-    await api.items.delete(itemToDelete.id);
-    fetchItems();
+    await deleteItem(itemToDelete.id);
   };
 
   const statusCounts = useMemo(() => {
@@ -137,7 +160,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
 
         {canManage && (
-          <button type="button" className="pri" onClick={onNewItem}>
+          <button type="button" className="pri" onClick={handleOpenNewItem}>
             <IconPlus />
             <span>Nuevo insumo</span>
           </button>
@@ -247,7 +270,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
       )}
 
-      {loading ? (
+      {loading && !loaded ? (
         <PastryLoading
           message="Cargando inventario del taller..."
           subtitle="Revisando existencias y alertas de reposición"
@@ -370,7 +393,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                 <button
                                   type="button"
                                   className="sec"
-                                  onClick={() => onAdjustStock(item, 'in')}
+                                  onClick={() => handleOpenStockAdjust(item, 'in')}
                                   title="Registrar compra o ingreso de stock"
                                 >
                                   <IconPlus size={14} />
@@ -379,7 +402,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                 <button
                                   type="button"
                                   className="sec"
-                                  onClick={() => onAdjustStock(item, 'out')}
+                                  onClick={() => handleOpenStockAdjust(item, 'out')}
                                   title="Registrar retiro o consumo de stock"
                                 >
                                   <IconMinus size={14} />
@@ -393,7 +416,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                 <button
                                   type="button"
                                   className="sec icon-only"
-                                  onClick={() => onEditItem(item)}
+                                  onClick={() => handleOpenEditItem(item)}
                                   aria-label={`Editar ${item.name}`}
                                   title="Editar propiedades del insumo"
                                 >
@@ -445,6 +468,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           ? ' Como Administrador puedes ajustar los umbrales de cada insumo.'
           : ' Puedes registrar ingresos y consumos operativos del taller.'}
       </p>
+
+      {isItemModalOpen && canManage && (
+        <ItemModal
+          item={editingItem}
+          onClose={() => setIsItemModalOpen(false)}
+          onSave={handleSaveItem}
+        />
+      )}
+
+      {stockModalItem && (
+        <StockModal
+          item={stockModalItem}
+          type={stockModalType}
+          onClose={() => setStockModalItem(null)}
+          onConfirm={handleConfirmStockAdjust}
+        />
+      )}
 
       {itemToDelete && (
         <ConfirmModal
