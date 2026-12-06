@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { inventoryController } from '../controllers/inventory.controller.js';
 import { authenticateToken, requirePermission } from '../middleware/auth.js';
-import { validateBody } from '../middleware/validate.js';
+import { validateBody, validateParams, uuidV7ParamSchema } from '../middleware/validate.js';
 import { createItemSchema, updateItemSchema, stockAdjustmentSchema } from '../validators/inventory.validator.js';
 
 const router = Router();
@@ -19,6 +19,7 @@ router.get(
 router.get(
   '/:id',
   requirePermission('inventory:view'),
+  validateParams(uuidV7ParamSchema),
   (req, res, next) => inventoryController.getById(req, res, next)
 );
 
@@ -26,6 +27,7 @@ router.get(
 router.post(
   '/:id/adjust',
   requirePermission('inventory:adjust'),
+  validateParams(uuidV7ParamSchema),
   validateBody(stockAdjustmentSchema),
   (req, res, next) => inventoryController.adjustStock(req, res, next)
 );
@@ -42,6 +44,7 @@ router.post(
 router.put(
   '/:id',
   requirePermission('inventory:manage'),
+  validateParams(uuidV7ParamSchema),
   validateBody(updateItemSchema),
   (req, res, next) => inventoryController.update(req, res, next)
 );
@@ -50,6 +53,7 @@ router.put(
 router.delete(
   '/:id',
   requirePermission('inventory:manage'),
+  validateParams(uuidV7ParamSchema),
   (req, res, next) => inventoryController.delete(req, res, next)
 );
 

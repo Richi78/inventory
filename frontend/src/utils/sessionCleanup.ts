@@ -1,6 +1,7 @@
 import { useInventoryStore } from '../stores/inventoryStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
 import { useOrderDraftStore } from '../stores/orderDraftStore.js';
+import { useDispatchDraftStore } from '../stores/dispatchDraftStore.js';
 
 /**
  * Limpia todo el estado y almacenamiento del lado del cliente:
@@ -14,6 +15,7 @@ export async function clearClientSessionData(): Promise<void> {
   useInventoryStore.getState().reset();
   useProductsStore.getState().reset();
   useOrderDraftStore.getState().resetAll();
+  useDispatchDraftStore.getState().resetAll();
 
   // 2. Limpiar localStorage y sessionStorage
   try {

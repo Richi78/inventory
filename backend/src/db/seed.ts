@@ -77,43 +77,89 @@ async function main() {
     console.log(`   👤 Usuario listo: ${user.name} (${user.email}) - Roles: ${roleRecords.map(r => r.name).join(', ')}`);
   }
 
-  // 2. Cargar Insumos del Taller
+  // 3. Cargar Insumos del Taller (idempotente por id o nombre)
+  const itemIdMap = new Map<string, string>();
   for (const item of seedItems) {
-    await prisma.item.upsert({
-      where: { id: item.id },
-      update: {},
-      create: {
-        id: item.id,
-        name: item.name,
-        category: item.category,
-        quantity: item.quantity,
-        unit: item.unit,
-        minThreshold: item.minThreshold,
-        maxThreshold: item.maxThreshold
+    const existingItem = await prisma.item.findFirst({
+      where: {
+        OR: [{ id: item.id }, { name: item.name }]
       }
     });
+
+    if (existingItem) {
+      itemIdMap.set(item.id, existingItem.id);
+    } else {
+      const created = await prisma.item.create({
+        data: {
+          id: item.id,
+          name: item.name,
+          category: item.category,
+          quantity: item.quantity,
+          unit: item.unit,
+          minThreshold: item.minThreshold,
+          maxThreshold: item.maxThreshold
+        }
+      });
+      itemIdMap.set(item.id, created.id);
+    }
   }
   console.log(`   🧁 ${seedItems.length} insumos de Celiciosa cargados en el inventario.`);
 
-  // 3. Cargar Productos y Recetas
+  // 4. Cargar Productos y Recetas (vinculando Stock Almacenado para recetas base)
   for (const prod of seedProducts) {
-    const existing = await prisma.product.findUnique({ where: { id: prod.id } });
+    const existing = await prisma.product.findFirst({
+      where: {
+        OR: [{ id: prod.id }, { name: prod.name }]
+      }
+    });
+
     if (!existing) {
-      await prisma.product.create({
-        data: {
-          id: prod.id,
-          name: prod.name,
-          yieldQuantity: prod.yieldQuantity,
-          yieldUnit: prod.yieldUnit,
-          ingredients: {
-            create: prod.ingredients.map(ing => ({
-              itemId: ing.itemId,
-              quantity: ing.quantity
-            }))
+      await prisma.$transaction(async tx => {
+        const outputItem = await tx.item.create({
+          data: {
+            name: prod.name,
+            category: 'Elaborado',
+            quantity: 0,
+            unit: prod.yieldUnit,
+            minThreshold: 0,
+            maxThreshold: 0
           }
-        }
+        });
+
+        await tx.product.create({
+          data: {
+            id: prod.id,
+            name: prod.name,
+            type: 'base',
+            sellableDirectly: true,
+            outputItemId: outputItem.id,
+            yieldQuantity: prod.yieldQuantity,
+            yieldUnit: prod.yieldUnit,
+            ingredients: {
+              create: prod.ingredients.map(ing => ({
+                itemId: itemIdMap.get(ing.itemId) ?? ing.itemId,
+                quantity: ing.quantity
+              }))
+            }
+          }
+        });
       });
       console.log(`   📦 Receta cargada: ${prod.name} (${prod.yieldQuantity} ${prod.yieldUnit})`);
+    } else if (!existing.outputItemId && existing.type === 'base') {
+      const outputItem = await prisma.item.create({
+        data: {
+          name: existing.name,
+          category: 'Elaborado',
+          quantity: 0,
+          unit: existing.yieldUnit,
+          minThreshold: 0,
+          maxThreshold: 0
+        }
+      });
+      await prisma.product.update({
+        where: { id: existing.id },
+        data: { outputItemId: outputItem.id }
+      });
     }
   }
 

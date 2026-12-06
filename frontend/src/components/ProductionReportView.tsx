@@ -4,6 +4,7 @@ import {
   type ProductionReportResult
 } from '../types/index.js';
 import { api } from '../services/api.js';
+import { DateInput } from './DateInput.js';
 import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
 import { IconAlert, IconReport, IconSearch, IconClose, IconRefresh } from './Icons.js';
@@ -244,11 +245,10 @@ export const ProductionReportView: React.FC = () => {
               >
                 Fecha de inicio
               </label>
-              <input
+              <DateInput
                 id={fromDateId}
-                type="date"
                 value={fromDate}
-                onChange={e => handleFromDateChange(e.target.value)}
+                onChange={handleFromDateChange}
                 style={{ width: '100%' }}
               />
             </div>
@@ -260,11 +260,10 @@ export const ProductionReportView: React.FC = () => {
               >
                 Fecha de fin
               </label>
-              <input
+              <DateInput
                 id={toDateId}
-                type="date"
                 value={toDate}
-                onChange={e => handleToDateChange(e.target.value)}
+                onChange={handleToDateChange}
                 style={{ width: '100%' }}
               />
             </div>
@@ -475,8 +474,10 @@ export const ProductionReportView: React.FC = () => {
                     '--label-3': '"Recetas"',
                     '--label-4': '"Esperado"',
                     '--label-5': '"Aprovechable"',
-                    '--label-6': '"Merma"',
-                    '--label-7': '"Aprovechamiento"'
+                    '--label-6': '"Despachado"',
+                    '--label-7': '"Stock actual"',
+                    '--label-8': '"Merma"',
+                    '--label-9': '"Aprovechamiento"'
                   } as React.CSSProperties
                 }
               >
@@ -487,6 +488,8 @@ export const ProductionReportView: React.FC = () => {
                     <th scope="col" className="n">Recetas</th>
                     <th scope="col" className="n">Esperado</th>
                     <th scope="col" className="n">Aprovechable</th>
+                    <th scope="col" className="n">Despachado</th>
+                    <th scope="col" className="n">Stock actual</th>
                     <th scope="col" className="n">Merma</th>
                     <th scope="col" className="n">Aprovechamiento</th>
                   </tr>
@@ -494,7 +497,7 @@ export const ProductionReportView: React.FC = () => {
                 <tbody>
                   {filteredProducts.length === 0 ? (
                     <tr className="empty-row">
-                      <td colSpan={7} className="m" style={{ textAlign: 'center', padding: '1.5rem' }}>
+                      <td colSpan={9} className="m" style={{ textAlign: 'center', padding: '1.5rem' }}>
                         Ningún producto coincide con “{productQuery}”.
                       </td>
                     </tr>
@@ -522,6 +525,18 @@ export const ProductionReportView: React.FC = () => {
                             <span style={{ color: 'var(--gf)', fontSize: '0.76rem', marginLeft: '0.3rem' }}>
                               (+{row.totalExtra.toLocaleString('es-BO')} extra)
                             </span>
+                          )}
+                        </td>
+                        <td className="n" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {(row.totalDispatched ?? 0).toLocaleString('es-BO')} {row.yieldUnit}
+                        </td>
+                        <td className="n" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {row.currentStoredStock !== null && row.currentStoredStock !== undefined ? (
+                            <span className="chip" style={{ fontSize: '0.76rem' }}>
+                              {row.currentStoredStock.toLocaleString('es-BO')} {row.yieldUnit}
+                            </span>
+                          ) : (
+                            <span className="m">—</span>
                           )}
                         </td>
                         <td className="n" style={{ fontVariantNumeric: 'tabular-nums' }}>

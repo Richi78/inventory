@@ -9,6 +9,9 @@ export const APP_PERMISSIONS = [
   { id: 'orders:view', label: 'Ver orden del día y cálculo de necesidades', module: 'Orden del día' },
   { id: 'orders:create', label: 'Registrar producción y descontar stock', module: 'Orden del día' },
   { id: 'orders:undo', label: 'Anular órdenes y devolver insumos al stock', module: 'Orden del día' },
+  { id: 'dispatch:view', label: 'Ver historial de despachos y cálculo de stock almacenado', module: 'Despachos' },
+  { id: 'dispatch:create', label: 'Registrar despachos y descontar stock almacenado e insumos', module: 'Despachos' },
+  { id: 'dispatch:undo', label: 'Anular despachos y devolver stock almacenado e insumos', module: 'Despachos' },
   { id: 'production:view', label: 'Ver resumen de producción y merma entre fechas', module: 'Producción' },
   { id: 'admin:access', label: 'Acceso al panel de administración de usuarios y roles', module: 'Administración' }
 ] as const;

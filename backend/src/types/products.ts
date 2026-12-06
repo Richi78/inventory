@@ -1,3 +1,5 @@
+export type ProductType = 'base' | 'dispatch';
+
 export interface ProductIngredientDTO {
   itemId: string;
   quantity: number;
@@ -8,12 +10,17 @@ export interface ProductIngredientDetail {
   itemId: string;
   itemName: string;
   itemUnit: string;
+  itemCategory?: string;
   quantity: number;
 }
 
 export interface ProductDetail {
   id: string;
   name: string;
+  type: ProductType;
+  sellableDirectly: boolean;
+  outputItemId?: string | null;
+  storedStock?: number;
   yieldQuantity: number;
   yieldUnit: string;
   ingredients: ProductIngredientDetail[];
@@ -23,6 +30,8 @@ export interface ProductDetail {
 
 export interface CreateProductDTO {
   name: string;
+  type?: ProductType;
+  sellableDirectly?: boolean;
   yieldQuantity: number;
   yieldUnit: string;
   ingredients: ProductIngredientDTO[];
@@ -30,6 +39,8 @@ export interface CreateProductDTO {
 
 export interface UpdateProductDTO {
   name?: string;
+  type?: ProductType;
+  sellableDirectly?: boolean;
   yieldQuantity?: number;
   yieldUnit?: string;
   ingredients?: ProductIngredientDTO[];
@@ -39,6 +50,7 @@ export interface OrderItemLineDTO {
   productId: string;
   recipesCount: number;
   usableYield?: number;
+  dispatchNowQuantity?: number;
 }
 
 export interface CreateProductionOrderDTO {
@@ -56,6 +68,7 @@ export interface InventoryRequirement {
   itemId: string;
   itemName: string;
   itemUnit: string;
+  itemCategory?: string;
   needed: number;
   available: number;
   remaining: number;
@@ -85,6 +98,8 @@ export interface ProductionOrderDetail {
     recipesCount: number;
     yieldTotal: number;
     usableYield: number;
+    storedQuantity: number;
+    dispatchedQuantity: number;
     yieldUnit: string;
   }>;
   consumptions: Array<{
@@ -137,6 +152,8 @@ export interface ProductionReportProductRow {
   totalRecipes: number;
   totalExpectedYield: number;
   totalUsableYield: number;
+  totalDispatched: number;
+  currentStoredStock: number | null;
   totalLoss: number;
   totalExtra: number;
   efficiencyPct: number;
@@ -189,4 +206,74 @@ export interface ProductionReportResult {
   };
   products: ProductionReportProductRow[];
   batches: ProductionReportBatch[];
+}
+
+export interface DispatchItemLineDTO {
+  productId: string;
+  quantity: number;
+}
+
+export interface CreateDispatchOrderDTO {
+  date: string;
+  reference?: string;
+  notes?: string;
+  createdById?: string;
+  createdByName?: string;
+  force?: boolean;
+  items: DispatchItemLineDTO[];
+}
+
+export interface DispatchOrderDetail {
+  id: string;
+  date: string;
+  reference?: string;
+  notes?: string;
+  sourceProductionOrderId?: string;
+  createdById?: string;
+  createdByName?: string;
+  createdByUsername?: string;
+  createdAt: string;
+  items: Array<{
+    productId: string;
+    productName: string;
+    quantity: number;
+    unit: string;
+  }>;
+  consumptions: Array<{
+    itemId: string;
+    itemName: string;
+    itemUnit: string;
+    itemCategory?: string;
+    quantity: number;
+  }>;
+}
+
+export interface DailyDispatchSummary {
+  date: string;
+  dispatchesCount: number;
+  productsSummary: Array<{
+    productId: string;
+    productName: string;
+    totalQuantity: number;
+    unit: string;
+  }>;
+  consumptionsSummary: Array<{
+    itemId: string;
+    itemName: string;
+    itemUnit: string;
+    itemCategory?: string;
+    totalConsumed: number;
+  }>;
+  dispatches: DispatchOrderDetail[];
+}
+
+export interface PaginatedDailyDispatchesResult {
+  days: DailyDispatchSummary[];
+  pagination: {
+    page: number;
+    limit: number;
+    totalDays: number;
+    totalPages: number;
+    totalDispatches: number;
+  };
 }

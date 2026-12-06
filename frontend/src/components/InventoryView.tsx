@@ -23,7 +23,7 @@ import {
   IconClose
 } from './Icons.js';
 
-const CATEGORIES: InventoryCategory[] = ['Ingrediente', 'Material', 'Limpieza', 'Otros'];
+const RAW_CATEGORIES: InventoryCategory[] = ['Ingrediente', 'Material', 'Limpieza', 'Otros'];
 const STATUS_LABELS: Record<StockStatus, string> = {
   urgente: 'Urgente',
   suficiente: 'Suficiente',
@@ -102,22 +102,27 @@ export const InventoryView: React.FC = () => {
     await deleteItem(itemToDelete.id);
   };
 
+  const rawItems = useMemo(
+    () => items.filter(i => i.category !== 'Elaborado'),
+    [items]
+  );
+
   const statusCounts = useMemo(() => {
     const counts: Record<StockStatus, number> = {
       urgente: 0,
       suficiente: 0,
       abastecido: 0
     };
-    items.forEach(item => {
+    rawItems.forEach(item => {
       if (counts[item.status] !== undefined) {
         counts[item.status]++;
       }
     });
     return counts;
-  }, [items]);
+  }, [rawItems]);
 
   const filteredItems = useMemo(() => {
-    return items.filter(item => {
+    return rawItems.filter(item => {
       const matchesSearch = query
         ? item.name.toLowerCase().includes(query.toLowerCase().trim()) ||
           item.category.toLowerCase().includes(query.toLowerCase().trim())
@@ -125,7 +130,7 @@ export const InventoryView: React.FC = () => {
       const matchesStatus = statusFilter ? item.status === statusFilter : true;
       return matchesSearch && matchesStatus;
     });
-  }, [items, query, statusFilter]);
+  }, [rawItems, query, statusFilter]);
 
   const groupedData = useMemo(() => {
     if (groupBy === 'all') {
@@ -133,7 +138,7 @@ export const InventoryView: React.FC = () => {
         ? [{ key: 'all', title: 'Todos los insumos', items: filteredItems }]
         : [];
     } else if (groupBy === 'category') {
-      return CATEGORIES.map(cat => ({
+      return RAW_CATEGORIES.map(cat => ({
         key: cat,
         title: cat,
         items: filteredItems.filter(i => i.category === cat)
@@ -176,7 +181,7 @@ export const InventoryView: React.FC = () => {
           aria-pressed={statusFilter === ''}
         >
           <span className="kpi-label">Total de insumos</span>
-          <span className="kpi-value">{items.length}</span>
+          <span className="kpi-value">{rawItems.length}</span>
           <span className="m" style={{ fontSize: '0.78rem' }}>Todos los registros activos</span>
         </button>
 

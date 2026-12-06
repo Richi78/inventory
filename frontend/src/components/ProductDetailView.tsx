@@ -215,13 +215,21 @@ export const ProductDetailView: React.FC = () => {
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                 <h1>{product.name}</h1>
+                <span className={`user-badge ${product.type === 'dispatch' ? 'admin' : 'user'}`}>
+                  {product.type === 'dispatch' ? 'Producto de Despacho' : 'Receta Base'}
+                </span>
                 <span className="b a">
                   Rinde: {product.yieldQuantity.toLocaleString('es-BO')} {product.yieldUnit}
                 </span>
               </div>
               <p className="page-header-subtitle">
                 {product.ingredients.length}{' '}
-                {product.ingredients.length === 1 ? 'insumo configurado' : 'insumos configurados'}
+                {product.ingredients.length === 1 ? 'componente configurado' : 'componentes configurados'}
+                {product.type === 'base'
+                  ? product.sellableDirectly
+                    ? ' · Se almacena y se puede despachar directamente'
+                    : ' · Base interna (se almacena para armar otros productos)'
+                  : ' · Receta de armado/despacho'}
                 {updatedLabel ? ` · Actualizada el ${updatedLabel}` : ''}
               </p>
             </div>
@@ -269,6 +277,25 @@ export const ProductDetailView: React.FC = () => {
                 Ingredientes registrados
               </span>
             </div>
+
+            {product.type === 'base' && (
+              <div className="kpi-card">
+                <span className="kpi-label">Stock Almacenado</span>
+                <span className="kpi-value">
+                  {(
+                    (product.outputItemId ? inventoryMap.get(product.outputItemId)?.quantity : undefined) ??
+                    product.storedStock ??
+                    0
+                  ).toLocaleString('es-BO')}{' '}
+                  <span style={{ fontSize: '0.95rem', fontWeight: 500, color: 'var(--mu)' }}>
+                    {product.yieldUnit}
+                  </span>
+                </span>
+                <span className="m" style={{ fontSize: '0.78rem' }}>
+                  Listo en inventario elaborado
+                </span>
+              </div>
+            )}
 
             {stockSummary && (
               <div className="kpi-card">
@@ -354,9 +381,11 @@ export const ProductDetailView: React.FC = () => {
                         <tr key={ing.id}>
                           <th scope="row">
                             <div style={{ fontWeight: 600, color: 'var(--fg)' }}>{ing.itemName}</div>
-                            {invItem && (
+                            {(invItem?.category || ing.itemCategory) && (
                               <div className="m" style={{ fontSize: '0.775rem' }}>
-                                {invItem.category}
+                                {(invItem?.category || ing.itemCategory) === 'Elaborado'
+                                  ? 'Stock Almacenado (Base)'
+                                  : invItem?.category || ing.itemCategory}
                               </div>
                             )}
                           </th>

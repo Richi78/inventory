@@ -30,8 +30,8 @@ export const registerSchema = z.object({
   role: z.enum(['admin', 'user'], {
     message: 'El tipo de rol debe ser "admin" o "user"'
   }).optional().default('user'),
-  roleIds: z.array(z.string()).optional(),
-  roleId: z.string().optional(),
+  roleIds: z.array(z.uuidv7('Cada rol debe ser un UUID v7 válido')).optional(),
+  roleId: z.uuidv7('El ID de rol debe ser un UUID v7 válido').optional(),
   permissions: z.array(z.string()).optional()
 });
 
@@ -48,8 +48,8 @@ export const updateUserSchema = z.object({
   password: strongPasswordSchema.optional().or(z.literal('')),
   mustChangePassword: z.boolean().optional(),
   role: z.enum(['admin', 'user']).optional(),
-  roleIds: z.array(z.string()).optional(),
-  roleId: z.string().optional(),
+  roleIds: z.array(z.uuidv7('Cada rol debe ser un UUID v7 válido')).optional(),
+  roleId: z.uuidv7('El ID de rol debe ser un UUID v7 válido').optional(),
   permissions: z.array(z.string()).optional()
 });
 

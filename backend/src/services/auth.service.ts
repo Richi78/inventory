@@ -13,7 +13,7 @@ import {
   ALL_ADMIN_PERMISSIONS,
   DEFAULT_USER_PERMISSIONS
 } from '../types/auth.js';
-import { seedRoles, seedUsers } from '../data/seedUsers.js';
+import { seedRoles, seedUsers, SEED_ROLE_IDS } from '../data/seedUsers.js';
 import { getPrisma } from '../db/index.js';
 
 function resolveJwtSecret(): string {
@@ -305,9 +305,9 @@ class AuthService {
       return [dto.roleId];
     }
     if (dto.role === 'admin') {
-      return ['role-admin'];
+      return [SEED_ROLE_IDS.admin];
     }
-    return ['role-operator'];
+    return [SEED_ROLE_IDS.operator];
   }
 
   public async register(dto: RegisterDTO): Promise<{ user: UserPayload; token: string }> {

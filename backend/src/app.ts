@@ -6,6 +6,7 @@ import healthRoutes from './routes/health.routes.js';
 import inventoryRoutes from './routes/inventory.routes.js';
 import productsRoutes from './routes/products.routes.js';
 import ordersRoutes from './routes/orders.routes.js';
+import dispatchesRoutes from './routes/dispatches.routes.js';
 import { requestLogger } from './middleware/logger.js';
 import { notFoundHandler } from './middleware/notFoundHandler.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -50,7 +51,8 @@ export function createApp(): Express {
         auth: '/api/auth',
         items: '/api/items',
         products: '/api/products',
-        orders: '/api/orders'
+        orders: '/api/orders',
+        dispatches: '/api/dispatches'
       }
     });
   });
@@ -61,6 +63,7 @@ export function createApp(): Express {
   app.use('/api/items', inventoryRoutes);
   app.use('/api/products', productsRoutes);
   app.use('/api/orders', ordersRoutes);
+  app.use('/api/dispatches', dispatchesRoutes);
 
   // Manejador 404 (rutas no encontradas)
   app.use(notFoundHandler);

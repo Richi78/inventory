@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { productsController } from '../controllers/products.controller.js';
 import { authenticateToken, requirePermission } from '../middleware/auth.js';
-import { validateBody } from '../middleware/validate.js';
+import { validateBody, validateParams, uuidV7ParamSchema } from '../middleware/validate.js';
 import { calculateOrderSchema, createProductionOrderSchema } from '../validators/products.validator.js';
 
 const router = Router();
@@ -49,6 +49,7 @@ router.post(
 router.delete(
   '/:id/undo',
   requirePermission('orders:undo'),
+  validateParams(uuidV7ParamSchema),
   (req, res, next) => productsController.undoOrder(req, res, next)
 );
 

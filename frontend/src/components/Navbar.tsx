@@ -10,7 +10,9 @@ import {
   IconLogout,
   IconSun,
   IconMoon,
-  IconMenu
+  IconMenu,
+  IconDispatch,
+  IconStoredStock
 } from './Icons.js';
 
 interface NavbarProps {
@@ -235,6 +237,19 @@ export const Navbar: React.FC<NavbarProps> = ({ homePath }) => {
                 </li>
               )}
 
+              {hasPermission('inventory:view') && (
+                <li>
+                  <NavLink
+                    to="/stock-almacenado"
+                    className="nav-tab"
+                    onClick={handleCloseNavMenu}
+                  >
+                    <IconStoredStock size={16} />
+                    <span>Stock Almacenado</span>
+                  </NavLink>
+                </li>
+              )}
+
               {hasPermission('products:view') && (
                 <li>
                   <NavLink
@@ -257,6 +272,19 @@ export const Navbar: React.FC<NavbarProps> = ({ homePath }) => {
                   >
                     <IconOrders size={16} />
                     <span>Orden del día</span>
+                  </NavLink>
+                </li>
+              )}
+
+              {hasPermission('dispatch:view') && (
+                <li>
+                  <NavLink
+                    to="/despachos"
+                    className="nav-tab"
+                    onClick={handleCloseNavMenu}
+                  >
+                    <IconDispatch size={16} />
+                    <span>Despachos</span>
                   </NavLink>
                 </li>
               )}

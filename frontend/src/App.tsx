@@ -5,9 +5,11 @@ import { Navbar } from './components/Navbar.js';
 import { LoginView } from './components/LoginView.js';
 import { ChangePasswordView } from './components/ChangePasswordView.js';
 import { InventoryView } from './components/InventoryView.js';
+import { StoredStockView } from './components/StoredStockView.js';
 import { ProductsView } from './components/ProductsView.js';
 import { ProductDetailView } from './components/ProductDetailView.js';
 import { DailyOrderView } from './components/DailyOrderView.js';
+import { DispatchView } from './components/DispatchView.js';
 import { ProductionReportView } from './components/ProductionReportView.js';
 import { AdminUsersView } from './components/AdminUsersView.js';
 import { PastryLoading } from './components/PastryLoading.js';
@@ -15,6 +17,7 @@ import { IconAdmin, IconClose } from './components/Icons.js';
 import { useInventoryStore } from './stores/inventoryStore.js';
 import { useProductsStore } from './stores/productsStore.js';
 import { useOrderDraftStore } from './stores/orderDraftStore.js';
+import { useDispatchDraftStore } from './stores/dispatchDraftStore.js';
 
 interface PermissionRouteProps {
   allowed: boolean;
@@ -43,6 +46,7 @@ function MainApp() {
   const canViewInventory = hasPermission('inventory:view');
   const canViewProducts = hasPermission('products:view');
   const canViewOrders = hasPermission('orders:view');
+  const canViewDispatches = hasPermission('dispatch:view');
   const canViewProduction = hasPermission('production:view');
 
   const firstAllowedPath: string | null = canViewInventory
@@ -51,6 +55,8 @@ function MainApp() {
     ? '/productos'
     : canViewOrders
     ? '/orden-del-dia'
+    : canViewDispatches
+    ? '/despachos'
     : canViewProduction
     ? '/produccion'
     : isAdmin
@@ -64,6 +70,7 @@ function MainApp() {
       useInventoryStore.getState().reset();
       useProductsStore.getState().reset();
       useOrderDraftStore.getState().resetAll();
+      useDispatchDraftStore.getState().resetAll();
     }
   }, [isAuthenticated, activeUserId]);
 
@@ -137,6 +144,15 @@ function MainApp() {
             />
 
             <Route
+              path="/stock-almacenado"
+              element={
+                <PermissionRoute allowed={canViewInventory} fallbackPath={firstAllowedPath}>
+                  <StoredStockView />
+                </PermissionRoute>
+              }
+            />
+
+            <Route
               path="/productos"
               element={
                 <PermissionRoute allowed={canViewProducts} fallbackPath={firstAllowedPath}>
@@ -159,6 +175,15 @@ function MainApp() {
               element={
                 <PermissionRoute allowed={canViewOrders} fallbackPath={firstAllowedPath}>
                   <DailyOrderView />
+                </PermissionRoute>
+              }
+            />
+
+            <Route
+              path="/despachos"
+              element={
+                <PermissionRoute allowed={canViewDispatches} fallbackPath={firstAllowedPath}>
+                  <DispatchView />
                 </PermissionRoute>
               }
             />

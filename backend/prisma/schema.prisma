@@ -10,7 +10,7 @@ datasource db {
 }
 
 model Role {
-  id          String   @id @default(uuid())
+  id          String   @id @default(uuid(7))
   name        String   @unique
   description String?
   permissions String[] @default([])
@@ -23,7 +23,7 @@ model Role {
 }
 
 model User {
-  id                 String            @id @default(uuid())
+  id                 String            @id @default(uuid(7))
   name               String
   email              String            @unique
   username           String            @unique
@@ -34,6 +34,7 @@ model User {
   roles              Role[]
   permissions        String[]          @default([])
   productionOrders   ProductionOrder[]
+  dispatchOrders     DispatchOrder[]
   createdAt          DateTime          @default(now()) @map("created_at")
   updatedAt          DateTime          @updatedAt @map("updated_at")
 
@@ -41,24 +42,26 @@ model User {
 }
 
 model Item {
-  id           String                       @id @default(uuid())
-  name         String
-  category     String
-  quantity     Float                        @default(0)
-  unit         String
-  minThreshold Float                        @default(0) @map("min_threshold")
-  maxThreshold Float                        @default(0) @map("max_threshold")
-  createdAt    DateTime                     @default(now()) @map("created_at")
-  updatedAt    DateTime                     @updatedAt @map("updated_at")
-  movements    StockMovement[]
-  ingredients  ProductIngredient[]
-  consumptions ProductionOrderConsumption[]
+  id                   String                       @id @default(uuid(7))
+  name                 String
+  category             String
+  quantity             Float                        @default(0)
+  unit                 String
+  minThreshold         Float                        @default(0) @map("min_threshold")
+  maxThreshold         Float                        @default(0) @map("max_threshold")
+  createdAt            DateTime                     @default(now()) @map("created_at")
+  updatedAt            DateTime                     @updatedAt @map("updated_at")
+  movements            StockMovement[]
+  ingredients          ProductIngredient[]
+  consumptions         ProductionOrderConsumption[]
+  producedByProduct    Product?                     @relation("ProductOutputItem")
+  dispatchConsumptions DispatchOrderConsumption[]
 
   @@map("items")
 }
 
 model StockMovement {
-  id               String   @id @default(uuid())
+  id               String   @id @default(uuid(7))
   itemId           String   @map("item_id")
   item             Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
   type             String   // "in" | "out" | "set"
@@ -72,20 +75,25 @@ model StockMovement {
 }
 
 model Product {
-  id            String                @id @default(uuid())
-  name          String
-  yieldQuantity Float                 @default(1) @map("yield_quantity")
-  yieldUnit     String                @default("unidades") @map("yield_unit")
-  createdAt     DateTime              @default(now()) @map("created_at")
-  updatedAt     DateTime              @updatedAt @map("updated_at")
-  ingredients   ProductIngredient[]
-  orderItems    ProductionOrderItem[]
+  id               String                @id @default(uuid(7))
+  name             String
+  type             String                @default("base") // "base" | "dispatch"
+  sellableDirectly Boolean               @default(true) @map("sellable_directly")
+  outputItemId     String?               @unique @map("output_item_id")
+  outputItem       Item?                 @relation("ProductOutputItem", fields: [outputItemId], references: [id], onDelete: SetNull)
+  yieldQuantity    Float                 @default(1) @map("yield_quantity")
+  yieldUnit        String                @default("unidades") @map("yield_unit")
+  createdAt        DateTime              @default(now()) @map("created_at")
+  updatedAt        DateTime              @updatedAt @map("updated_at")
+  ingredients      ProductIngredient[]
+  orderItems       ProductionOrderItem[]
+  dispatchItems    DispatchOrderItem[]
 
   @@map("products")
 }
 
 model ProductIngredient {
-  id        String   @id @default(uuid())
+  id        String   @id @default(uuid(7))
   productId String   @map("product_id")
   product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
   itemId    String   @map("item_id")
@@ -97,36 +105,39 @@ model ProductIngredient {
 }
 
 model ProductionOrder {
-  id            String                       @id @default(uuid())
-  date          String                       // YYYY-MM-DD
-  outcome       String                       @default("Horneado correcto")
-  tags          String[]                     @default([])
-  notes         String?
-  createdById   String?                      @map("created_by_id")
-  createdBy     User?                        @relation(fields: [createdById], references: [id], onDelete: SetNull)
-  createdByName String?                      @map("created_by_name")
-  createdAt     DateTime                     @default(now()) @map("created_at")
-  items         ProductionOrderItem[]
-  consumptions  ProductionOrderConsumption[]
+  id               String                       @id @default(uuid(7))
+  date             String                       // YYYY-MM-DD
+  outcome          String                       @default("Horneado correcto")
+  tags             String[]                     @default([])
+  notes            String?
+  createdById      String?                      @map("created_by_id")
+  createdBy        User?                        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdByName    String?                      @map("created_by_name")
+  createdAt        DateTime                     @default(now()) @map("created_at")
+  items            ProductionOrderItem[]
+  consumptions     ProductionOrderConsumption[]
+  linkedDispatches DispatchOrder[]
 
   @@index([date])
   @@map("production_orders")
 }
 
 model ProductionOrderItem {
-  id           String          @id @default(uuid())
-  orderId      String          @map("order_id")
-  order        ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  productId    String          @map("product_id")
-  product      Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
-  recipesCount Float           @default(1) @map("recipes_count")
-  usableYield  Float?          @map("usable_yield")
+  id                 String          @id @default(uuid(7))
+  orderId            String          @map("order_id")
+  order              ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId          String          @map("product_id")
+  product            Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  recipesCount       Float           @default(1) @map("recipes_count")
+  usableYield        Float?          @map("usable_yield")
+  storedQuantity     Float           @default(0) @map("stored_quantity")
+  dispatchedQuantity Float           @default(0) @map("dispatched_quantity")
 
   @@map("production_order_items")
 }
 
 model ProductionOrderConsumption {
-  id        String          @id @default(uuid())
+  id        String          @id @default(uuid(7))
   orderId   String          @map("order_id")
   order     ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
   itemId    String          @map("item_id")
@@ -135,4 +146,46 @@ model ProductionOrderConsumption {
   createdAt DateTime        @default(now()) @map("created_at")
 
   @@map("production_order_consumptions")
+}
+
+model DispatchOrder {
+  id                      String                     @id @default(uuid(7))
+  date                    String                     // YYYY-MM-DD
+  reference               String?
+  notes                   String?
+  sourceProductionOrderId String?                    @map("source_production_order_id")
+  sourceProductionOrder   ProductionOrder?           @relation(fields: [sourceProductionOrderId], references: [id], onDelete: SetNull)
+  createdById             String?                    @map("created_by_id")
+  createdBy               User?                      @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdByName           String?                    @map("created_by_name")
+  createdAt               DateTime                   @default(now()) @map("created_at")
+  items                   DispatchOrderItem[]
+  consumptions            DispatchOrderConsumption[]
+
+  @@index([date])
+  @@map("dispatch_orders")
+}
+
+model DispatchOrderItem {
+  id         String        @id @default(uuid(7))
+  dispatchId String        @map("dispatch_id")
+  dispatch   DispatchOrder @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+  productId  String        @map("product_id")
+  product    Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity   Float
+  unit       String
+
+  @@map("dispatch_order_items")
+}
+
+model DispatchOrderConsumption {
+  id         String        @id @default(uuid(7))
+  dispatchId String        @map("dispatch_id")
+  dispatch   DispatchOrder @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+  itemId     String        @map("item_id")
+  item       Item          @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  quantity   Float
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  @@map("dispatch_order_consumptions")
 }

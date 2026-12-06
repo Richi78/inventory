@@ -15,7 +15,10 @@ import type {
   ProductionOrderFormData,
   OrderCalculationResult,
   PaginatedDailyOrdersResult,
-  ProductionReportResult
+  ProductionReportResult,
+  DispatchOrderDetail,
+  DispatchOrderFormData,
+  PaginatedDailyDispatchesResult
 } from '../types/index.js';
 import type { LoginFormData, ItemFormData } from '../validators/schemas.js';
 
@@ -253,6 +256,50 @@ export const api = {
 
     async undo(id: string): Promise<void> {
       await request<{ success: boolean }>(`/orders/${id}/undo`, {
+        method: 'DELETE'
+      });
+    }
+  },
+
+  dispatches: {
+    async calculate(items: Array<{ productId: string; quantity: number }>): Promise<OrderCalculationResult> {
+      const res = await request<{ success: boolean; data: OrderCalculationResult }>('/dispatches/calculate', {
+        method: 'POST',
+        body: JSON.stringify({ items })
+      });
+      return res.data;
+    },
+
+    async create(data: DispatchOrderFormData): Promise<DispatchOrderDetail> {
+      const res = await request<{ success: boolean; data: DispatchOrderDetail }>('/dispatches', {
+        method: 'POST',
+        body: JSON.stringify(data)
+      });
+      return res.data;
+    },
+
+    async getDailySummary(params?: {
+      page?: number;
+      limit?: number;
+      date?: string;
+      fromDate?: string;
+      toDate?: string;
+    }): Promise<PaginatedDailyDispatchesResult> {
+      const qs = new URLSearchParams();
+      if (params?.page) qs.append('page', String(params.page));
+      if (params?.limit) qs.append('limit', String(params.limit));
+      if (params?.date) qs.append('date', params.date);
+      if (params?.fromDate) qs.append('fromDate', params.fromDate);
+      if (params?.toDate) qs.append('toDate', params.toDate);
+      const query = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await request<{ success: boolean; data: PaginatedDailyDispatchesResult }>(
+        `/dispatches/daily${query}`
+      );
+      return res.data;
+    },
+
+    async undo(id: string): Promise<void> {
+      await request<{ success: boolean }>(`/dispatches/${id}/undo`, {
         method: 'DELETE'
       });
     }

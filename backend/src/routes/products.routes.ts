@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { productsController } from '../controllers/products.controller.js';
 import { authenticateToken, requirePermission } from '../middleware/auth.js';
-import { validateBody } from '../middleware/validate.js';
+import { validateBody, validateParams, uuidV7ParamSchema } from '../middleware/validate.js';
 import { createProductSchema, updateProductSchema } from '../validators/products.validator.js';
 
 const router = Router();
@@ -18,6 +18,7 @@ router.get(
 router.get(
   '/:id',
   requirePermission('products:view'),
+  validateParams(uuidV7ParamSchema),
   (req, res, next) => productsController.getProductById(req, res, next)
 );
 
@@ -33,6 +34,7 @@ router.post(
 router.put(
   '/:id',
   requirePermission('products:manage'),
+  validateParams(uuidV7ParamSchema),
   validateBody(updateProductSchema),
   (req, res, next) => productsController.updateProduct(req, res, next)
 );
@@ -41,6 +43,7 @@ router.put(
 router.delete(
   '/:id',
   requirePermission('products:manage'),
+  validateParams(uuidV7ParamSchema),
   (req, res, next) => productsController.deleteProduct(req, res, next)
 );
 

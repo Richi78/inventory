@@ -12,7 +12,7 @@ interface ItemModalProps {
   onSave: (data: ItemFormData) => Promise<void>;
 }
 
-const CATEGORIES: InventoryCategory[] = ['Ingrediente', 'Material', 'Limpieza', 'Otros'];
+const CATEGORIES: InventoryCategory[] = ['Ingrediente', 'Material', 'Limpieza', 'Otros', 'Elaborado'];
 
 export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) => {
   const isEditing = Boolean(item);
@@ -68,8 +68,8 @@ export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) =
       setSaving(true);
       await onSave(validation.data);
       onClose();
-    } catch (err: any) {
-      setGeneralError(err.message || 'Error al guardar el insumo');
+    } catch (err: unknown) {
+      setGeneralError(err instanceof Error ? err.message : 'Error al guardar el insumo');
     } finally {
       setSaving(false);
     }

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import type { ProductDetail, InventoryItem, ProductFormData } from '../types/index.js';
+import React, { useState, useMemo } from 'react';
+import type { ProductDetail, ProductType, InventoryItem, ProductFormData } from '../types/index.js';
 import { productFormSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { NumericInput } from './NumericInput.js';
@@ -23,8 +23,31 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const { backdropProps } = useModalBackdrop(onClose);
 
   const [name, setName] = useState(product?.name || '');
+  const [type, setType] = useState<ProductType>(product?.type || 'base');
+  const [sellableDirectly, setSellableDirectly] = useState<boolean>(
+    product ? product.sellableDirectly : true
+  );
   const [yieldQuantity, setYieldQuantity] = useState<number>(product?.yieldQuantity || 1);
   const [yieldUnit, setYieldUnit] = useState(product?.yieldUnit || 'unidades');
+
+  const outputItemId = product?.outputItemId;
+  const selectableItems = useMemo(
+    () =>
+      inventoryItems.filter(
+        it => !(outputItemId && it.id === outputItemId)
+      ),
+    [inventoryItems, outputItemId]
+  );
+
+  const storedOptions = useMemo(
+    () => selectableItems.filter(it => it.category === 'Elaborado'),
+    [selectableItems]
+  );
+
+  const rawOptions = useMemo(
+    () => selectableItems.filter(it => it.category !== 'Elaborado'),
+    [selectableItems]
+  );
 
   const [ingredients, setIngredients] = useState<Array<{ itemId: string; quantity: number }>>(() => {
     if (product && product.ingredients.length > 0) {
@@ -33,7 +56,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         quantity: ing.quantity
       }));
     }
-    return inventoryItems.length > 0 ? [{ itemId: inventoryItems[0].id, quantity: 100 }] : [];
+    return selectableItems.length > 0 ? [{ itemId: selectableItems[0].id, quantity: 100 }] : [];
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -41,15 +64,19 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [saving, setSaving] = useState(false);
 
   const handleAddIngredient = () => {
-    if (inventoryItems.length === 0) return;
-    setIngredients(prev => [...prev, { itemId: inventoryItems[0].id, quantity: 0 }]);
+    if (selectableItems.length === 0) return;
+    setIngredients(prev => [...prev, { itemId: selectableItems[0].id, quantity: 0 }]);
   };
 
   const handleRemoveIngredient = (index: number) => {
     setIngredients(prev => prev.filter((_, idx) => idx !== index));
   };
 
-  const handleIngredientChange = (index: number, field: 'itemId' | 'quantity', value: any) => {
+  const handleIngredientChange = (
+    index: number,
+    field: 'itemId' | 'quantity',
+    value: string | number
+  ) => {
     setIngredients(prev => {
       const updated = [...prev];
       updated[index] = { ...updated[index], [field]: value };
@@ -64,6 +91,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
     const formData: ProductFormData = {
       name,
+      type,
+      sellableDirectly: type === 'base' ? sellableDirectly : false,
       yieldQuantity: Number(yieldQuantity),
       yieldUnit,
       ingredients: ingredients.map(i => ({
@@ -88,8 +117,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       setSaving(true);
       await onSave(validation.data);
       onClose();
-    } catch (err: any) {
-      setGeneralError(err.message || 'Error al guardar el producto');
+    } catch (err: unknown) {
+      setGeneralError(err instanceof Error ? err.message : 'Error al guardar el producto');
     } finally {
       setSaving(false);
     }
@@ -121,12 +150,49 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
         <form onSubmit={handleSubmit}>
           <label>
+            Tipo de receta
+            <select
+              value={type}
+              onChange={e => setType(e.target.value as ProductType)}
+            >
+              <option value="base">Receta Base (Horneado / ingresa a Stock Almacenado)</option>
+              <option value="dispatch">Producto de Despacho (Armado con bases + relleno/empaque)</option>
+            </select>
+          </label>
+
+          {type === 'base' && (
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                marginTop: '0.65rem',
+                cursor: 'pointer',
+                fontWeight: 500,
+                fontSize: '0.85rem'
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={sellableDirectly}
+                onChange={e => setSellableDirectly(e.target.checked)}
+                style={{ width: 'auto', marginTop: 0 }}
+              />
+              <span>También se puede despachar directamente tal cual sale del horno (ej. brownies, galletas)</span>
+            </label>
+          )}
+
+          <label>
             Nombre del producto
             <input
               type="text"
               value={name}
               onChange={e => setName(e.target.value)}
-              placeholder="Ej. Minidonas (bandeja de 4 unidades)"
+              placeholder={
+                type === 'dispatch'
+                  ? 'Ej. Alfajor armado'
+                  : 'Ej. Tapitas de alfajor / Minidonas'
+              }
               style={{ borderColor: errors['name'] ? 'var(--rf)' : undefined }}
               autoFocus
             />
@@ -196,11 +262,24 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                       value={ing.itemId}
                       onChange={e => handleIngredientChange(idx, 'itemId', e.target.value)}
                     >
-                      {inventoryItems.map(it => (
-                        <option key={it.id} value={it.id}>
-                          {it.name} ({it.unit})
-                        </option>
-                      ))}
+                      {storedOptions.length > 0 && (
+                        <optgroup label="Stock Almacenado (Elaborados)">
+                          {storedOptions.map(it => (
+                            <option key={it.id} value={it.id}>
+                              {it.name} ({it.unit})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {rawOptions.length > 0 && (
+                        <optgroup label="Insumos y Materiales">
+                          {rawOptions.map(it => (
+                            <option key={it.id} value={it.id}>
+                              {it.name} ({it.unit})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
 
                     <NumericInput

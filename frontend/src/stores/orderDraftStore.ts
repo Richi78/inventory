@@ -7,6 +7,8 @@ export interface OrderLineDraft {
   recipesCount: number;
   usableYield?: number;
   usableYieldCustom: boolean;
+  dispatchNowAll: boolean;
+  dispatchNowQuantity: number;
 }
 
 export function computeExpectedYield(
@@ -26,7 +28,9 @@ function createDefaultLine(product: ProductDetail | undefined): OrderLineDraft {
     productId: product?.id || '',
     recipesCount: 1,
     usableYield: computeExpectedYield(product, 1),
-    usableYieldCustom: false
+    usableYieldCustom: false,
+    dispatchNowAll: false,
+    dispatchNowQuantity: 0
   };
 }
 
@@ -52,6 +56,11 @@ interface OrderDraftState {
     products: ProductDetail[]
   ) => void;
   updateUsableYield: (index: number, value: number, rawString: string) => void;
+  updateDispatchNow: (
+    index: number,
+    payload: { dispatchNowAll?: boolean; dispatchNowQuantity?: number },
+    products: ProductDetail[]
+  ) => void;
   resetAfterSubmit: (products: ProductDetail[]) => void;
   resetAll: () => void;
 }
@@ -121,21 +130,35 @@ export const useOrderDraftStore = create<OrderDraftState>((set, get) => ({
       if (field === 'productId') {
         const nextId = String(value);
         const nextProduct = products.find(p => p.id === nextId);
+        const nextUsable = computeExpectedYield(nextProduct, current.recipesCount);
+        const canDispatch = Boolean(nextProduct?.type === 'base' && nextProduct?.sellableDirectly);
         updated[index] = {
           ...current,
           productId: nextId,
-          usableYield: computeExpectedYield(nextProduct, current.recipesCount),
-          usableYieldCustom: false
+          usableYield: nextUsable,
+          usableYieldCustom: false,
+          dispatchNowAll: canDispatch ? current.dispatchNowAll : false,
+          dispatchNowQuantity: canDispatch
+            ? current.dispatchNowAll
+              ? nextUsable
+              : Math.min(current.dispatchNowQuantity, nextUsable)
+            : 0
         };
       } else {
         const nextCount = Number(value) || 0;
         const selectedProduct = products.find(p => p.id === current.productId);
+        const nextUsable = current.usableYieldCustom
+          ? current.usableYield ?? 0
+          : computeExpectedYield(selectedProduct, nextCount);
         updated[index] = {
           ...current,
           recipesCount: nextCount,
           usableYield: current.usableYieldCustom
             ? current.usableYield
-            : computeExpectedYield(selectedProduct, nextCount)
+            : computeExpectedYield(selectedProduct, nextCount),
+          dispatchNowQuantity: current.dispatchNowAll
+            ? nextUsable
+            : Math.min(current.dispatchNowQuantity, nextUsable)
         };
       }
 
@@ -150,16 +173,53 @@ export const useOrderDraftStore = create<OrderDraftState>((set, get) => ({
       if (!current) return state;
 
       if (rawString === '') {
+        const nextQty = 0;
         updated[index] = {
           ...current,
           usableYield: undefined,
-          usableYieldCustom: false
+          usableYieldCustom: false,
+          dispatchNowQuantity: current.dispatchNowAll ? nextQty : current.dispatchNowQuantity
         };
       } else {
+        const nextUsable = Math.max(0, round2(value));
         updated[index] = {
           ...current,
-          usableYield: Math.max(0, round2(value)),
-          usableYieldCustom: true
+          usableYield: nextUsable,
+          usableYieldCustom: true,
+          dispatchNowQuantity: current.dispatchNowAll
+            ? nextUsable
+            : Math.min(current.dispatchNowQuantity, nextUsable)
+        };
+      }
+
+      return { lines: updated };
+    });
+  },
+
+  updateDispatchNow: (index, payload, products) => {
+    set(state => {
+      const updated = [...state.lines];
+      const current = updated[index];
+      if (!current) return state;
+
+      const prod = products.find(p => p.id === current.productId);
+      const maxUsable =
+        current.usableYield !== undefined
+          ? current.usableYield
+          : computeExpectedYield(prod, current.recipesCount);
+
+      if (payload.dispatchNowAll !== undefined) {
+        updated[index] = {
+          ...current,
+          dispatchNowAll: payload.dispatchNowAll,
+          dispatchNowQuantity: payload.dispatchNowAll ? maxUsable : 0
+        };
+      } else if (payload.dispatchNowQuantity !== undefined) {
+        const clamped = Math.max(0, Math.min(maxUsable, round2(payload.dispatchNowQuantity)));
+        updated[index] = {
+          ...current,
+          dispatchNowAll: maxUsable > 0 && clamped === maxUsable,
+          dispatchNowQuantity: clamped
         };
       }
 

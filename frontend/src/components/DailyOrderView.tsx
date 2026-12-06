@@ -7,6 +7,8 @@ import {
 } from '../types/index.js';
 import { api } from '../services/api.js';
 import { ConfirmModal } from './ConfirmModal.js';
+import { DateInput } from './DateInput.js';
+import { DispatchView } from './DispatchView.js';
 import { NumericInput } from './NumericInput.js';
 import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
@@ -14,7 +16,7 @@ import { useAuth } from '../context/AuthContext.js';
 import { useInventoryStore } from '../stores/inventoryStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
 import { useOrderDraftStore, computeExpectedYield, round2 } from '../stores/orderDraftStore.js';
-import { IconPlus, IconTrash, IconAlert, IconOrders, IconCheck, IconRefresh, IconClose } from './Icons.js';
+import { IconPlus, IconTrash, IconAlert, IconOrders, IconCheck, IconRefresh, IconClose, IconDispatch } from './Icons.js';
 import {
   formatDateHeading,
   formatRecipeFraction,
@@ -37,6 +39,10 @@ export const DailyOrderView: React.FC = () => {
   const canCreate = hasPermission('orders:create');
   const canUndo = hasPermission('orders:undo');
   const canViewInventory = hasPermission('inventory:view');
+  const canViewDispatches = hasPermission('dispatch:view');
+  const canDispatchCreate = hasPermission('dispatch:create');
+
+  const [viewMode, setViewMode] = useState<'production' | 'dispatch'>('production');
 
   const dateId = useId();
   const notesId = useId();
@@ -50,6 +56,11 @@ export const DailyOrderView: React.FC = () => {
   const productsLoaded = useProductsStore(state => state.loaded);
   const productsError = useProductsStore(state => state.error);
   const fetchProducts = useProductsStore(state => state.fetchProducts);
+
+  const baseProducts = useMemo(
+    () => products.filter(p => p.type === 'base'),
+    [products]
+  );
 
   const fetchInventoryItems = useInventoryStore(state => state.fetchItems);
 
@@ -70,6 +81,7 @@ export const DailyOrderView: React.FC = () => {
   const removeLine = useOrderDraftStore(state => state.removeLine);
   const updateLine = useOrderDraftStore(state => state.updateLine);
   const updateUsableYield = useOrderDraftStore(state => state.updateUsableYield);
+  const updateDispatchNow = useOrderDraftStore(state => state.updateDispatchNow);
   const resetAfterSubmit = useOrderDraftStore(state => state.resetAfterSubmit);
 
   // Resumen paginado por día (qué se horneó y qué se consumió)
@@ -118,10 +130,10 @@ export const DailyOrderView: React.FC = () => {
   }, [fetchProducts]);
 
   useEffect(() => {
-    if (products.length > 0) {
-      ensureInitialized(products);
+    if (baseProducts.length > 0) {
+      ensureInitialized(baseProducts);
     }
-  }, [products, ensureInitialized]);
+  }, [baseProducts, ensureInitialized]);
 
   useEffect(() => {
     let cancelled = false;
@@ -201,11 +213,11 @@ export const DailyOrderView: React.FC = () => {
   const calculation = calculationInputKey ? rawCalculation : null;
 
   const handleAddLine = () => {
-    addLine(products);
+    addLine(baseProducts);
   };
 
   const handleRemoveLine = (index: number) => {
-    removeLine(index, products);
+    removeLine(index, baseProducts);
   };
 
   const handleLineChange = (
@@ -213,7 +225,7 @@ export const DailyOrderView: React.FC = () => {
     field: 'productId' | 'recipesCount',
     value: string | number
   ) => {
-    updateLine(index, field, value, products);
+    updateLine(index, field, value, baseProducts);
   };
 
   const handleUsableYieldChange = (index: number, value: number, rawString: string) => {
@@ -226,12 +238,20 @@ export const DailyOrderView: React.FC = () => {
     const validLines = lines
       .filter(l => l.productId && l.recipesCount > 0)
       .map(l => {
-        const prod = products.find(p => p.id === l.productId);
+        const prod = baseProducts.find(p => p.id === l.productId);
         const expectedYield = computeExpectedYield(prod, l.recipesCount);
+        const usable = l.usableYield !== undefined ? l.usableYield : expectedYield;
+        const canInstantDispatch = canDispatchCreate && Boolean(prod?.sellableDirectly);
+        const dispatchNow = canInstantDispatch
+          ? l.dispatchNowAll
+            ? usable
+            : Math.min(usable, l.dispatchNowQuantity || 0)
+          : 0;
         return {
           productId: l.productId,
           recipesCount: l.recipesCount,
-          usableYield: l.usableYield !== undefined ? l.usableYield : expectedYield
+          usableYield: usable,
+          ...(dispatchNow > 0 ? { dispatchNowQuantity: dispatchNow } : {})
         };
       });
 
@@ -266,9 +286,10 @@ export const DailyOrderView: React.FC = () => {
         `Horneado del ${date.split('-').reverse().join('/')} (${created.outcome}) registrado: ${consumedSummary}${extraCount}.`
       );
 
-      resetAfterSubmit(products);
+      resetAfterSubmit(baseProducts);
       setPage(1);
       await fetchDailySummary();
+      void fetchProducts({ force: true });
       if (canViewInventory) {
         void fetchInventoryItems({ force: true });
       }
@@ -284,6 +305,7 @@ export const DailyOrderView: React.FC = () => {
     await api.orders.undo(orderToUndo.id);
     setSuccessMessage(`Tanda del ${orderToUndo.date.split('-').reverse().join('/')} anulada y stock devuelto al inventario.`);
     await fetchDailySummary();
+    void fetchProducts({ force: true });
     if (canViewInventory) {
       void fetchInventoryItems({ force: true });
     }
@@ -302,12 +324,12 @@ export const DailyOrderView: React.FC = () => {
     );
   }
 
-  if (products.length === 0) {
+  if (baseProducts.length === 0 && (!canViewDispatches || viewMode === 'production')) {
     return (
       <div className="empty-state">
-        <h3>Primero crea un producto</h3>
+        <h3>Primero crea una receta base</h3>
         <p className="m" style={{ marginTop: '0.5rem' }}>
-          Para registrar lo horneado del día, primero debes cargar al menos una receta en la pestaña{' '}
+          Para registrar lo horneado del día, primero debes cargar al menos una <b>Receta Base</b> en la pestaña{' '}
           <b>Recetas</b>.
         </p>
       </div>
@@ -320,10 +342,42 @@ export const DailyOrderView: React.FC = () => {
         <div>
           <h1>Orden del Día y Consumo</h1>
           <p className="page-header-subtitle">
-            Registra lo horneado por fecha (recetas completas, medias recetas o fracciones) para descontar insumos del inventario automáticamente.
+            {viewMode === 'production'
+              ? 'Registra lo horneado para descontar insumos del inventario y sumar el resultado al Stock Almacenado.'
+              : 'Registra despachos o pedidos descontando del Stock Almacenado y de los insumos de armado.'}
           </p>
         </div>
+
+        {canViewDispatches && (
+          <div className="bar" role="tablist" aria-label="Modo de Orden del Día" style={{ marginBottom: 0 }}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'production'}
+              className={`tag-toggle ${viewMode === 'production' ? 'active' : ''}`}
+              onClick={() => setViewMode('production')}
+            >
+              <IconOrders size={15} />
+              <span>Producción / Horneado</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'dispatch'}
+              className={`tag-toggle ${viewMode === 'dispatch' ? 'active' : ''}`}
+              onClick={() => setViewMode('dispatch')}
+            >
+              <IconDispatch size={15} />
+              <span>Despacho / Pedidos</span>
+            </button>
+          </div>
+        )}
       </div>
+
+      {viewMode === 'dispatch' && canViewDispatches ? (
+        <DispatchView embedded />
+      ) : (
+        <>
 
       {displayError && (
         <div className="general-error" role="alert">
@@ -371,11 +425,10 @@ export const DailyOrderView: React.FC = () => {
               <label htmlFor={dateId} style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.25rem' }}>
                 Fecha de horneado
               </label>
-              <input
+              <DateInput
                 id={dateId}
-                type="date"
                 value={date}
-                onChange={e => setDate(e.target.value)}
+                onChange={setDate}
                 style={{ width: '100%' }}
               />
             </div>
@@ -481,7 +534,7 @@ export const DailyOrderView: React.FC = () => {
                       value={line.productId}
                       onChange={e => handleLineChange(idx, 'productId', e.target.value)}
                     >
-                      {products.map(p => (
+                      {baseProducts.map(p => (
                         <option key={p.id} value={p.id}>
                           {p.name}
                         </option>
@@ -582,6 +635,60 @@ export const DailyOrderView: React.FC = () => {
                         : `✓ ${effectiveUsable.toLocaleString('es-BO')} / ${yieldTotal.toLocaleString('es-BO')} (100% aprovechable)`}
                     </span>
                   </div>
+
+                  {canDispatchCreate && selectedProduct?.sellableDirectly && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        flexWrap: 'wrap',
+                        paddingTop: '0.45rem',
+                        borderTop: '1px dashed var(--bd)'
+                      }}
+                    >
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={line.dispatchNowAll}
+                          onChange={e =>
+                            updateDispatchNow(idx, { dispatchNowAll: e.target.checked }, baseProducts)
+                          }
+                          style={{ width: 'auto' }}
+                        />
+                        <span>Despachar todo ahora</span>
+                      </label>
+
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        <span className="m" style={{ fontSize: '0.78rem' }}>Despachar ahora:</span>
+                        <NumericInput
+                          aria-label={`Cantidad a despachar ahora línea ${idx + 1}`}
+                          style={{ width: '78px', textAlign: 'center' }}
+                          value={line.dispatchNowAll ? effectiveUsable : line.dispatchNowQuantity}
+                          onChange={val =>
+                            updateDispatchNow(idx, { dispatchNowQuantity: val }, baseProducts)
+                          }
+                          min={0}
+                          max={effectiveUsable}
+                          decimalScale={2}
+                        />
+                        <span className="chip" style={{ fontSize: '0.74rem' }}>
+                          Se guardan{' '}
+                          <b>
+                            {round2(
+                              Math.max(
+                                0,
+                                effectiveUsable -
+                                  (line.dispatchNowAll ? effectiveUsable : line.dispatchNowQuantity)
+                              )
+                            ).toLocaleString('es-BO')}
+                          </b>{' '}
+                          {unitLabel} en stock
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -723,15 +830,15 @@ export const DailyOrderView: React.FC = () => {
             <label htmlFor={filterDateId} className="m" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
               Fecha:
             </label>
-            <input
+            <DateInput
               id={filterDateId}
-              type="date"
               value={filterDate}
-              onChange={e => {
-                setFilterDate(e.target.value);
+              onChange={nextDate => {
+                setFilterDate(nextDate);
                 setPage(1);
               }}
-              style={{ padding: '0.35rem 0.6rem', fontSize: '0.84rem' }}
+              style={{ inlineSize: '155px' }}
+              inputStyle={{ padding: '0.35rem 2.2rem 0.35rem 0.6rem', fontSize: '0.84rem' }}
             />
             <button
               type="button"
@@ -977,6 +1084,8 @@ export const DailyOrderView: React.FC = () => {
           onConfirm={confirmUndoOrder}
           onClose={() => setOrderToUndo(null)}
         />
+      )}
+        </>
       )}
     </div>
   );

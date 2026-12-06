@@ -35,6 +35,7 @@ export const ProductsView: React.FC = () => {
   const updateProduct = useProductsStore(state => state.updateProduct);
   const deleteProduct = useProductsStore(state => state.deleteProduct);
 
+  const [typeFilter, setTypeFilter] = useState<'all' | 'base' | 'dispatch'>('all');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
 
@@ -72,13 +73,16 @@ export const ProductsView: React.FC = () => {
 
   const filteredProducts = useMemo(() => {
     const q = query.toLowerCase().trim();
-    if (!q) return products;
-    return products.filter(
-      p =>
+    return products.filter(p => {
+      const matchesType = typeFilter === 'all' ? true : p.type === typeFilter;
+      if (!matchesType) return false;
+      if (!q) return true;
+      return (
         p.name.toLowerCase().includes(q) ||
         p.ingredients.some(ing => ing.itemName.toLowerCase().includes(q))
-    );
-  }, [products, query]);
+      );
+    });
+  }, [products, query, typeFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -156,6 +160,41 @@ export const ProductsView: React.FC = () => {
                   <IconClose size={14} />
                 </button>
               )}
+            </div>
+
+            <span className="sp" />
+
+            <div className="daily-filters" role="group" aria-label="Filtrar por tipo de receta">
+              <button
+                type="button"
+                className={`tag-toggle ${typeFilter === 'all' ? 'active' : ''}`}
+                onClick={() => {
+                  setTypeFilter('all');
+                  setPage(1);
+                }}
+              >
+                Todas ({products.length})
+              </button>
+              <button
+                type="button"
+                className={`tag-toggle ${typeFilter === 'base' ? 'active' : ''}`}
+                onClick={() => {
+                  setTypeFilter('base');
+                  setPage(1);
+                }}
+              >
+                Recetas Base ({products.filter(p => p.type === 'base').length})
+              </button>
+              <button
+                type="button"
+                className={`tag-toggle ${typeFilter === 'dispatch' ? 'active' : ''}`}
+                onClick={() => {
+                  setTypeFilter('dispatch');
+                  setPage(1);
+                }}
+              >
+                Despacho ({products.filter(p => p.type === 'dispatch').length})
+              </button>
             </div>
           </div>
         </search>
@@ -245,9 +284,23 @@ export const ProductsView: React.FC = () => {
                   </header>
 
                   <div className="recipe-card-meta">
+                    <span className={`user-badge ${p.type === 'dispatch' ? 'admin' : 'user'}`}>
+                      {p.type === 'dispatch' ? 'Despacho' : 'Receta Base'}
+                    </span>
                     <span className="b a">
                       Rinde: {p.yieldQuantity.toLocaleString('es-BO')} {p.yieldUnit}
                     </span>
+                    {p.type === 'base' && p.outputItemId && (
+                      <span className="chip recipe-meta-chip">
+                        En stock:{' '}
+                        {(
+                          inventoryMap.get(p.outputItemId)?.quantity ??
+                          p.storedStock ??
+                          0
+                        ).toLocaleString('es-BO')}{' '}
+                        {p.yieldUnit}
+                      </span>
+                    )}
                     <span className="chip recipe-meta-chip">
                       {p.ingredients.length}{' '}
                       {p.ingredients.length === 1 ? 'insumo' : 'insumos'}

@@ -22,7 +22,7 @@ const rawSeed = [
 export const seedItems: InventoryItem[] = rawSeed.map((item, index) => {
   const now = new Date().toISOString();
   return {
-    id: `item-${index + 1}`,
+    id: `01950000-0000-7000-8000-000000001${String(index + 1).padStart(3, '0')}`,
     name: item.name,
     category: item.category as InventoryItem['category'],
     quantity: item.quantity,
