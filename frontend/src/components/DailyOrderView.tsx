@@ -15,6 +15,7 @@ import { PastryLoading } from './PastryLoading.js';
 import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect.js';
 import { useAuth } from '../context/AuthContext.js';
 import { useInventoryStore } from '../stores/inventoryStore.js';
+import { useStoredStockStore } from '../stores/storedStockStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
 import { useOrderDraftStore, computeExpectedYield, round2 } from '../stores/orderDraftStore.js';
 import { IconPlus, IconTrash, IconAlert, IconOrders, IconCheck, IconRefresh, IconClose, IconDispatch } from './Icons.js';
@@ -91,6 +92,7 @@ export const DailyOrderView: React.FC = () => {
   );
 
   const fetchInventoryItems = useInventoryStore(state => state.fetchItems);
+  const fetchStoredStock = useStoredStockStore(state => state.fetchStoredStock);
 
   // Borrador del formulario persistido en memoria entre navegaciones
   const date = useOrderDraftStore(state => state.date);
@@ -320,6 +322,7 @@ export const DailyOrderView: React.FC = () => {
       void fetchProducts({ force: true });
       if (canViewInventory) {
         void fetchInventoryItems({ force: true });
+        void fetchStoredStock({ force: true });
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Error al registrar el horneado');
@@ -336,6 +339,7 @@ export const DailyOrderView: React.FC = () => {
     void fetchProducts({ force: true });
     if (canViewInventory) {
       void fetchInventoryItems({ force: true });
+      void fetchStoredStock({ force: true });
     }
   };
 

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-export const categoryEnum = z.enum(['Ingrediente', 'Material', 'Limpieza', 'Otros', 'Elaborado'], {
-  message: 'Categoría inválida. Debe ser: Ingrediente, Material, Limpieza, Otros o Elaborado'
+export const categoryEnum = z.enum(['Ingrediente', 'Material', 'Limpieza', 'Otros'], {
+  message: 'Categoría inválida. Debe ser: Ingrediente, Material, Limpieza u Otros'
 });
 
 export const createItemSchema = z.object({

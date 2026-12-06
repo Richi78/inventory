@@ -1,13 +1,34 @@
 export type ProductType = 'base' | 'dispatch';
+export type IngredientSource = 'item' | 'stored_stock';
+
+export interface StoredStockDetail {
+  id: string;
+  productId: string;
+  productName: string;
+  sellableDirectly: boolean;
+  quantity: number;
+  unit: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredStockAdjustmentDTO {
+  type: 'in' | 'out' | 'set';
+  amount: number;
+  reason?: string;
+}
 
 export interface ProductIngredientDTO {
-  itemId: string;
+  itemId?: string;
+  storedStockId?: string;
   quantity: number;
 }
 
 export interface ProductIngredientDetail {
   id: string;
-  itemId: string;
+  source: IngredientSource;
+  itemId?: string;
+  storedStockId?: string;
   itemName: string;
   itemUnit: string;
   itemCategory?: string;
@@ -19,7 +40,7 @@ export interface ProductDetail {
   name: string;
   type: ProductType;
   sellableDirectly: boolean;
-  outputItemId?: string | null;
+  storedStockId?: string | null;
   storedStock?: number;
   yieldQuantity: number;
   yieldUnit: string;
@@ -65,6 +86,7 @@ export interface CreateProductionOrderDTO {
 }
 
 export interface InventoryRequirement {
+  source: IngredientSource;
   itemId: string;
   itemName: string;
   itemUnit: string;
@@ -240,6 +262,7 @@ export interface DispatchOrderDetail {
     unit: string;
   }>;
   consumptions: Array<{
+    source?: IngredientSource;
     itemId: string;
     itemName: string;
     itemUnit: string;
@@ -258,6 +281,7 @@ export interface DailyDispatchSummary {
     unit: string;
   }>;
   consumptionsSummary: Array<{
+    source?: IngredientSource;
     itemId: string;
     itemName: string;
     itemUnit: string;

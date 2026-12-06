@@ -9,6 +9,7 @@ import { PastryLoading } from './PastryLoading.js';
 import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect.js';
 import { useAuth } from '../context/AuthContext.js';
 import { useInventoryStore } from '../stores/inventoryStore.js';
+import { useStoredStockStore } from '../stores/storedStockStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
 import { useDispatchDraftStore } from '../stores/dispatchDraftStore.js';
 import {
@@ -45,6 +46,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
   const fetchProducts = useProductsStore(state => state.fetchProducts);
 
   const fetchInventoryItems = useInventoryStore(state => state.fetchItems);
+  const fetchStoredStock = useStoredStockStore(state => state.fetchStoredStock);
 
   const dispatchableProducts = useMemo(
     () => products.filter(p => p.type === 'dispatch' || (p.type === 'base' && p.sellableDirectly)),
@@ -199,11 +201,11 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
   const calculation = calculationInputKey ? rawCalculation : null;
 
   const storedRequirements = useMemo(
-    () => (calculation?.requirements ?? []).filter(r => r.itemCategory === 'Elaborado'),
+    () => (calculation?.requirements ?? []).filter(r => r.source === 'stored_stock'),
     [calculation]
   );
   const rawRequirements = useMemo(
-    () => (calculation?.requirements ?? []).filter(r => r.itemCategory !== 'Elaborado'),
+    () => (calculation?.requirements ?? []).filter(r => r.source !== 'stored_stock'),
     [calculation]
   );
 
@@ -246,6 +248,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
       void fetchProducts({ force: true });
       if (canViewInventory) {
         void fetchInventoryItems({ force: true });
+        void fetchStoredStock({ force: true });
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Error al registrar el despacho');
@@ -264,6 +267,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
     void fetchProducts({ force: true });
     if (canViewInventory) {
       void fetchInventoryItems({ force: true });
+      void fetchStoredStock({ force: true });
     }
   };
 
@@ -743,7 +747,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
                         <div key={c.itemId} className="consumption-pill">
                           <span>
                             {c.itemName}
-                            {c.itemCategory === 'Elaborado' ? ' (Base)' : ''}
+                            {c.source === 'stored_stock' ? ' (Base)' : ''}
                           </span>
                           <b style={{ fontVariantNumeric: 'tabular-nums' }}>
                             −{c.totalConsumed.toLocaleString('es-BO')}{' '}

@@ -1,5 +1,6 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import type { ProductDetail, ProductType, InventoryItem, ProductFormData } from '../types/index.js';
+import { useStoredStockStore } from '../stores/storedStockStore.js';
 import { productFormSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { NumericInput } from './NumericInput.js';
@@ -31,42 +32,42 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [yieldQuantity, setYieldQuantity] = useState<number>(product?.yieldQuantity || 1);
   const [yieldUnit, setYieldUnit] = useState(product?.yieldUnit || 'unidades');
 
-  const outputItemId = product?.outputItemId;
-  const selectableItems = useMemo(
+  const storedStockItems = useStoredStockStore(state => state.items);
+  const storedStockLoaded = useStoredStockStore(state => state.loaded);
+  const fetchStoredStock = useStoredStockStore(state => state.fetchStoredStock);
+
+  useEffect(() => {
+    if (!storedStockLoaded) {
+      void fetchStoredStock();
+    }
+  }, [storedStockLoaded, fetchStoredStock]);
+
+  const ownStoredStockId = product?.storedStockId;
+  const selectableStoredStock = useMemo(
     () =>
-      inventoryItems.filter(
-        it => !(outputItemId && it.id === outputItemId)
+      storedStockItems.filter(
+        st => !(ownStoredStockId && st.id === ownStoredStockId)
       ),
-    [inventoryItems, outputItemId]
-  );
-
-  const storedOptions = useMemo(
-    () => selectableItems.filter(it => it.category === 'Elaborado'),
-    [selectableItems]
-  );
-
-  const rawOptions = useMemo(
-    () => selectableItems.filter(it => it.category !== 'Elaborado'),
-    [selectableItems]
+    [storedStockItems, ownStoredStockId]
   );
 
   const ingredientSelectOptions = useMemo<SearchableSelectOption[]>(
     () => [
-      ...storedOptions.map(it => ({
-        value: it.id,
-        label: it.name,
-        meta: it.unit,
+      ...selectableStoredStock.map(st => ({
+        value: `stored:${st.id}`,
+        label: st.productName,
+        meta: st.unit,
         group: 'Stock Almacenado (Elaborados)'
       })),
-      ...rawOptions.map(it => ({
-        value: it.id,
+      ...inventoryItems.map(it => ({
+        value: `item:${it.id}`,
         label: it.name,
         meta: it.unit,
         group: 'Insumos y Materiales',
         keywords: it.category
       }))
     ],
-    [storedOptions, rawOptions]
+    [selectableStoredStock, inventoryItems]
   );
 
   const recipeTypeOptions = useMemo<SearchableSelectOption[]>(
@@ -77,14 +78,23 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     []
   );
 
-  const [ingredients, setIngredients] = useState<Array<{ itemId: string; quantity: number }>>(() => {
+  const defaultIngredientKey = useMemo(() => {
+    if (inventoryItems.length > 0) return `item:${inventoryItems[0].id}`;
+    if (selectableStoredStock.length > 0) return `stored:${selectableStoredStock[0].id}`;
+    return '';
+  }, [inventoryItems, selectableStoredStock]);
+
+  const [ingredients, setIngredients] = useState<Array<{ key: string; quantity: number }>>(() => {
     if (product && product.ingredients.length > 0) {
       return product.ingredients.map(ing => ({
-        itemId: ing.itemId,
+        key:
+          ing.source === 'stored_stock' && ing.storedStockId
+            ? `stored:${ing.storedStockId}`
+            : `item:${ing.itemId || ''}`,
         quantity: ing.quantity
       }));
     }
-    return selectableItems.length > 0 ? [{ itemId: selectableItems[0].id, quantity: 100 }] : [];
+    return defaultIngredientKey ? [{ key: defaultIngredientKey, quantity: 100 }] : [];
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -92,8 +102,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [saving, setSaving] = useState(false);
 
   const handleAddIngredient = () => {
-    if (selectableItems.length === 0) return;
-    setIngredients(prev => [...prev, { itemId: selectableItems[0].id, quantity: 0 }]);
+    if (!defaultIngredientKey) return;
+    setIngredients(prev => [...prev, { key: defaultIngredientKey, quantity: 0 }]);
   };
 
   const handleRemoveIngredient = (index: number) => {
@@ -102,7 +112,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
   const handleIngredientChange = (
     index: number,
-    field: 'itemId' | 'quantity',
+    field: 'key' | 'quantity',
     value: string | number
   ) => {
     setIngredients(prev => {
@@ -123,10 +133,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       sellableDirectly: type === 'base' ? sellableDirectly : false,
       yieldQuantity: Number(yieldQuantity),
       yieldUnit,
-      ingredients: ingredients.map(i => ({
-        itemId: i.itemId,
-        quantity: Number(i.quantity)
-      }))
+      ingredients: ingredients.map(i =>
+        i.key.startsWith('stored:')
+          ? { storedStockId: i.key.slice(7), quantity: Number(i.quantity) }
+          : { itemId: i.key.slice(5), quantity: Number(i.quantity) }
+      )
     };
 
     const validation = productFormSchema.safeParse(formData);
@@ -271,7 +282,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
               {ingredients.map((ing, idx) => {
-                const selectedItem = inventoryItems.find(i => i.id === ing.itemId);
+                const selectedUnit = ing.key.startsWith('stored:')
+                  ? selectableStoredStock.find(st => st.id === ing.key.slice(7))?.unit
+                  : inventoryItems.find(i => i.id === ing.key.slice(5))?.unit;
                 return (
                   <div
                     key={idx}
@@ -289,9 +302,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     <SearchableSelect
                       aria-label={`Insumo ${idx + 1}`}
                       style={{ flex: '1 1 200px', minWidth: 0, width: 'auto' }}
-                      value={ing.itemId}
+                      value={ing.key}
                       options={ingredientSelectOptions}
-                      onChange={val => handleIngredientChange(idx, 'itemId', val)}
+                      onChange={val => handleIngredientChange(idx, 'key', val)}
                       searchPlaceholder="Buscar insumo o base…"
                     />
 
@@ -304,7 +317,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     />
 
                     <span className="m" style={{ minWidth: '38px', fontSize: '0.825rem' }}>
-                      {selectedItem?.unit || ''}
+                      {selectedUnit || ''}
                     </span>
 
                     <button

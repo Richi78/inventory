@@ -4,9 +4,22 @@ export const productTypeEnum = z.enum(['base', 'dispatch'], {
   message: 'Tipo de receta inválido. Debe ser "base" o "dispatch"'
 });
 
-export const productIngredientSchema = z.object({
-  itemId: z.uuidv7('El ID del insumo debe ser un UUID v7 válido'),
-  quantity: z.number().positive('La cantidad del ingrediente debe ser mayor a 0')
+export const productIngredientSchema = z
+  .object({
+    itemId: z.uuidv7('El ID del insumo debe ser un UUID v7 válido').optional(),
+    storedStockId: z.uuidv7('El ID del producto almacenado debe ser un UUID v7 válido').optional(),
+    quantity: z.number().positive('La cantidad del ingrediente debe ser mayor a 0')
+  })
+  .refine(d => Boolean(d.itemId) !== Boolean(d.storedStockId), {
+    message: 'Cada ingrediente debe referenciar un insumo o un producto almacenado'
+  });
+
+export const storedStockAdjustmentSchema = z.object({
+  type: z.enum(['in', 'out', 'set'], {
+    message: 'El tipo debe ser "in", "out" o "set"'
+  }),
+  amount: z.number().min(0.001, 'La cantidad del movimiento debe ser mayor a 0'),
+  reason: z.string().trim().optional()
 });
 
 export const createProductSchema = z.object({
@@ -70,3 +83,4 @@ export type CalculateOrderInput = z.infer<typeof calculateOrderSchema>;
 export type CreateProductionOrderInput = z.infer<typeof createProductionOrderSchema>;
 export type CalculateDispatchInput = z.infer<typeof calculateDispatchSchema>;
 export type CreateDispatchOrderInput = z.infer<typeof createDispatchOrderSchema>;
+export type StoredStockAdjustmentInput = z.infer<typeof storedStockAdjustmentSchema>;

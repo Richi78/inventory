@@ -105,93 +105,73 @@ async function main() {
   }
   console.log(`   🧁 ${seedItems.length} insumos de Celiciosa cargados en el inventario.`);
 
-  // 4. Cargar Productos y Recetas (primero Recetas Base para vincular Stock Almacenado, luego Despacho)
+  // 4. Cargar Productos y Recetas (primero Recetas Base creando su StoredStock, luego Despacho)
   const orderedSeedProducts = [
     ...seedProducts.filter(p => p.type === 'base'),
     ...seedProducts.filter(p => p.type === 'dispatch')
   ];
+  const storedStockIdMap = new Map<string, string>();
 
   for (const prod of orderedSeedProducts) {
     const existing = await prisma.product.findFirst({
       where: {
         OR: [{ id: prod.id }, { name: prod.name }]
-      }
+      },
+      include: { storedStock: true }
     });
 
     if (!existing) {
       await prisma.$transaction(async tx => {
-        let outputItemId: string | null = null;
-
-        if (prod.type === 'base') {
-          const existingOutputItem = prod.outputItemId
-            ? await tx.item.findFirst({
-                where: {
-                  OR: [{ id: prod.outputItemId }, { name: prod.name, category: 'Elaborado' }]
-                }
-              })
-            : null;
-
-          const outputItem =
-            existingOutputItem ??
-            (await tx.item.create({
-              data: {
-                ...(prod.outputItemId ? { id: prod.outputItemId } : {}),
-                name: prod.name,
-                category: 'Elaborado',
-                quantity: 0,
-                unit: prod.yieldUnit,
-                minThreshold: 0,
-                maxThreshold: 0
-              }
-            }));
-
-          outputItemId = outputItem.id;
-          if (prod.outputItemId) {
-            itemIdMap.set(prod.outputItemId, outputItem.id);
-          }
-        }
-
         await tx.product.create({
           data: {
             id: prod.id,
             name: prod.name,
             type: prod.type,
             sellableDirectly: prod.type === 'base' ? prod.sellableDirectly : false,
-            outputItemId,
             yieldQuantity: prod.yieldQuantity,
             yieldUnit: prod.yieldUnit,
             ingredients: {
               create: prod.ingredients.map(ing => ({
-                itemId: itemIdMap.get(ing.itemId) ?? ing.itemId,
+                itemId: ing.itemId ? (itemIdMap.get(ing.itemId) ?? ing.itemId) : null,
+                storedStockId: ing.storedStockId
+                  ? (storedStockIdMap.get(ing.storedStockId) ?? ing.storedStockId)
+                  : null,
                 quantity: ing.quantity
               }))
             }
           }
         });
+
+        if (prod.type === 'base') {
+          const createdStock = await tx.storedStock.create({
+            data: {
+              ...(prod.storedStockId ? { id: prod.storedStockId } : {}),
+              productId: prod.id,
+              quantity: 0,
+              unit: prod.yieldUnit
+            }
+          });
+          if (prod.storedStockId) {
+            storedStockIdMap.set(prod.storedStockId, createdStock.id);
+          }
+        }
       });
       console.log(`   📦 Receta cargada [${prod.type}]: ${prod.name} (${prod.yieldQuantity} ${prod.yieldUnit})`);
     } else if (existing.type === 'base') {
-      if (!existing.outputItemId) {
-        const outputItem = await prisma.item.create({
+      if (!existing.storedStock) {
+        const createdStock = await prisma.storedStock.create({
           data: {
-            ...(prod.outputItemId ? { id: prod.outputItemId } : {}),
-            name: existing.name,
-            category: 'Elaborado',
+            ...(prod.storedStockId ? { id: prod.storedStockId } : {}),
+            productId: existing.id,
             quantity: 0,
-            unit: existing.yieldUnit,
-            minThreshold: 0,
-            maxThreshold: 0
+            unit: existing.yieldUnit
           }
         });
-        await prisma.product.update({
-          where: { id: existing.id },
-          data: { outputItemId: outputItem.id }
-        });
-        if (prod.outputItemId) {
-          itemIdMap.set(prod.outputItemId, outputItem.id);
+        if (prod.storedStockId) {
+          storedStockIdMap.set(prod.storedStockId, createdStock.id);
         }
-      } else if (prod.outputItemId) {
-        itemIdMap.set(prod.outputItemId, existing.outputItemId);
+      } else if (prod.storedStockId) {
+        storedStockIdMap.set(prod.storedStockId, existing.storedStock.id);
       }
     }
   }

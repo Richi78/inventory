@@ -1,4 +1,5 @@
 import { useInventoryStore } from '../stores/inventoryStore.js';
+import { useStoredStockStore } from '../stores/storedStockStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
 import { useOrderDraftStore } from '../stores/orderDraftStore.js';
 import { useDispatchDraftStore } from '../stores/dispatchDraftStore.js';
@@ -13,6 +14,7 @@ import { useDispatchDraftStore } from '../stores/dispatchDraftStore.js';
 export async function clearClientSessionData(): Promise<void> {
   // 1. Limpiar stores en memoria
   useInventoryStore.getState().reset();
+  useStoredStockStore.getState().reset();
   useProductsStore.getState().reset();
   useOrderDraftStore.getState().resetAll();
   useDispatchDraftStore.getState().resetAll();

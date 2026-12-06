@@ -109,10 +109,7 @@ export const InventoryView: React.FC = () => {
     await deleteItem(itemToDelete.id);
   };
 
-  const rawItems = useMemo(
-    () => items.filter(i => i.category !== 'Elaborado'),
-    [items]
-  );
+  const rawItems = items;
 
   const statusCounts = useMemo(() => {
     const counts: Record<StockStatus, number> = {

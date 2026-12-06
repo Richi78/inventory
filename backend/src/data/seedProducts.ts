@@ -5,13 +5,13 @@ export interface SeedProduct {
   name: string;
   type: 'base' | 'dispatch';
   sellableDirectly: boolean;
-  outputItemId?: string;
+  storedStockId?: string;
   yieldQuantity: number;
   yieldUnit: string;
-  ingredients: Array<{ itemId: string; quantity: number }>;
+  ingredients: Array<{ itemId?: string; storedStockId?: string; quantity: number }>;
 }
 
-export const SEED_OUTPUT_ITEM_IDS = {
+export const SEED_STORED_STOCK_IDS = {
   minidonas: '01950000-0000-7000-8000-000000003001',
   tapitasAlfajor: '01950000-0000-7000-8000-000000003002'
 } as const;
@@ -36,7 +36,7 @@ export const seedProducts: SeedProduct[] = [
     name: 'Minidonas',
     type: 'base',
     sellableDirectly: true,
-    outputItemId: SEED_OUTPUT_ITEM_IDS.minidonas,
+    storedStockId: SEED_STORED_STOCK_IDS.minidonas,
     yieldQuantity: 20,
     yieldUnit: 'u.',
     ingredients: mapNamedIngredients([
@@ -57,7 +57,7 @@ export const seedProducts: SeedProduct[] = [
     name: 'Tapitas de alfajor',
     type: 'base',
     sellableDirectly: false,
-    outputItemId: SEED_OUTPUT_ITEM_IDS.tapitasAlfajor,
+    storedStockId: SEED_STORED_STOCK_IDS.tapitasAlfajor,
     yieldQuantity: 20,
     yieldUnit: 'tapitas',
     ingredients: mapNamedIngredients([
@@ -78,7 +78,7 @@ export const seedProducts: SeedProduct[] = [
     yieldQuantity: 1,
     yieldUnit: 'u.',
     ingredients: [
-      { itemId: SEED_OUTPUT_ITEM_IDS.tapitasAlfajor, quantity: 2 },
+      { storedStockId: SEED_STORED_STOCK_IDS.tapitasAlfajor, quantity: 2 },
       ...mapNamedIngredients([
         { name: 'Dulce de leche repostero', quantity: 25 },
         { name: 'Coco rallado', quantity: 5 }

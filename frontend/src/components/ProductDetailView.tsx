@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo, useId } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
-import type { InventoryItem, ProductFormData } from '../types/index.js';
+import type { InventoryItem, ProductFormData, StoredStockItem } from '../types/index.js';
 import { useAuth } from '../context/AuthContext.js';
 import { ApiError } from '../services/api.js';
 import { useInventoryStore } from '../stores/inventoryStore.js';
+import { useStoredStockStore } from '../stores/storedStockStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
 import { ProductModal } from './ProductModal.js';
 import { ConfirmModal } from './ConfirmModal.js';
@@ -38,6 +39,9 @@ export const ProductDetailView: React.FC = () => {
   const canManage = hasPermission('products:manage');
 
   const inventoryItems = useInventoryStore(state => state.items);
+  const storedStockItems = useStoredStockStore(state => state.items);
+  const storedStockLoaded = useStoredStockStore(state => state.loaded);
+  const fetchStoredStock = useStoredStockStore(state => state.fetchStoredStock);
   const product = useProductsStore(state =>
     id ? state.products.find(p => p.id === id) ?? null : null
   );
@@ -91,6 +95,12 @@ export const ProductDetailView: React.FC = () => {
   const notFound = !id || notFoundId === id;
   const loading = Boolean(id) && !product && loadedId !== id && !notFound;
 
+  useEffect(() => {
+    if (!storedStockLoaded) {
+      void fetchStoredStock();
+    }
+  }, [storedStockLoaded, fetchStoredStock]);
+
   const inventoryMap = useMemo(() => {
     const map = new Map<string, InventoryItem>();
     for (const item of inventoryItems) {
@@ -99,7 +109,15 @@ export const ProductDetailView: React.FC = () => {
     return map;
   }, [inventoryItems]);
 
-  const hasInventoryData = inventoryMap.size > 0;
+  const storedStockMap = useMemo(() => {
+    const map = new Map<string, StoredStockItem>();
+    for (const item of storedStockItems) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [storedStockItems]);
+
+  const hasInventoryData = inventoryMap.size > 0 || storedStockMap.size > 0;
 
   const stockSummary = useMemo(() => {
     if (!product || !hasInventoryData || product.ingredients.length === 0) {
@@ -111,16 +129,21 @@ export const ProductDetailView: React.FC = () => {
     let allMatched = true;
 
     for (const ing of product.ingredients) {
-      const item = inventoryMap.get(ing.itemId);
-      if (!item) {
+      const availableQty =
+        ing.source === 'stored_stock' && ing.storedStockId
+          ? storedStockMap.get(ing.storedStockId)?.quantity
+          : ing.itemId
+            ? inventoryMap.get(ing.itemId)?.quantity
+            : undefined;
+      if (availableQty === undefined) {
         allMatched = false;
         continue;
       }
-      if (item.quantity < ing.quantity) {
+      if (availableQty < ing.quantity) {
         missingCount += 1;
       }
       if (ing.quantity > 0) {
-        const possible = Math.floor(item.quantity / ing.quantity);
+        const possible = Math.floor(availableQty / ing.quantity);
         if (possible < maxBatches) {
           maxBatches = possible;
         }
@@ -131,16 +154,18 @@ export const ProductDetailView: React.FC = () => {
       missingCount,
       maxBatches: allMatched && Number.isFinite(maxBatches) ? maxBatches : null
     };
-  }, [product, hasInventoryData, inventoryMap]);
+  }, [product, hasInventoryData, inventoryMap, storedStockMap]);
 
   const handleSaveProduct = async (data: ProductFormData) => {
     if (!product) return;
     await updateProduct(product.id, data);
+    void fetchStoredStock({ force: true });
   };
 
   const handleConfirmDelete = async () => {
     if (!product) return;
     await deleteProduct(product.id);
+    void fetchStoredStock({ force: true });
     navigate(backTo, { replace: true });
   };
 
@@ -283,7 +308,7 @@ export const ProductDetailView: React.FC = () => {
                 <span className="kpi-label">Stock Almacenado</span>
                 <span className="kpi-value">
                   {(
-                    (product.outputItemId ? inventoryMap.get(product.outputItemId)?.quantity : undefined) ??
+                    (product.storedStockId ? storedStockMap.get(product.storedStockId)?.quantity : undefined) ??
                     product.storedStock ??
                     0
                   ).toLocaleString('es-BO')}{' '}
@@ -373,7 +398,12 @@ export const ProductDetailView: React.FC = () => {
                   </thead>
                   <tbody>
                     {product.ingredients.map(ing => {
-                      const invItem = inventoryMap.get(ing.itemId);
+                      const invItem =
+                        ing.source === 'stored_stock' && ing.storedStockId
+                          ? storedStockMap.get(ing.storedStockId)
+                          : ing.itemId
+                            ? inventoryMap.get(ing.itemId)
+                            : undefined;
                       const hasEnough = invItem ? invItem.quantity >= ing.quantity : null;
                       const deficit = invItem ? Math.max(0, ing.quantity - invItem.quantity) : 0;
 
@@ -381,11 +411,11 @@ export const ProductDetailView: React.FC = () => {
                         <tr key={ing.id}>
                           <th scope="row">
                             <div style={{ fontWeight: 600, color: 'var(--fg)' }}>{ing.itemName}</div>
-                            {(invItem?.category || ing.itemCategory) && (
+                            {(ing.source === 'stored_stock' || ing.itemCategory) && (
                               <div className="m" style={{ fontSize: '0.775rem' }}>
-                                {(invItem?.category || ing.itemCategory) === 'Elaborado'
+                                {ing.source === 'stored_stock'
                                   ? 'Stock Almacenado (Base)'
-                                  : invItem?.category || ing.itemCategory}
+                                  : ing.itemCategory}
                               </div>
                             )}
                           </th>

@@ -18,7 +18,9 @@ import type {
   ProductionReportResult,
   DispatchOrderDetail,
   DispatchOrderFormData,
-  PaginatedDailyDispatchesResult
+  PaginatedDailyDispatchesResult,
+  StoredStockItem,
+  StoredStockAdjustmentPayload
 } from '../types/index.js';
 import type { LoginFormData, ItemFormData } from '../validators/schemas.js';
 
@@ -302,6 +304,24 @@ export const api = {
       await request<{ success: boolean }>(`/dispatches/${id}/undo`, {
         method: 'DELETE'
       });
+    }
+  },
+
+  storedStock: {
+    async getAll(): Promise<StoredStockItem[]> {
+      const res = await request<{ success: boolean; data: StoredStockItem[] }>('/stored-stock');
+      return res.data;
+    },
+
+    async adjust(id: string, payload: StoredStockAdjustmentPayload): Promise<StoredStockItem> {
+      const res = await request<{ success: boolean; data: StoredStockItem }>(
+        `/stored-stock/${id}/adjust`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        }
+      );
+      return res.data;
     }
   },
 

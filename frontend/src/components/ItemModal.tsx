@@ -13,7 +13,7 @@ interface ItemModalProps {
   onSave: (data: ItemFormData) => Promise<void>;
 }
 
-const CATEGORIES: InventoryCategory[] = ['Ingrediente', 'Material', 'Limpieza', 'Otros', 'Elaborado'];
+const CATEGORIES: InventoryCategory[] = ['Ingrediente', 'Material', 'Limpieza', 'Otros'];
 const CATEGORY_OPTIONS: SearchableSelectOption[] = CATEGORIES.map(c => ({ value: c, label: c }));
 
 export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) => {

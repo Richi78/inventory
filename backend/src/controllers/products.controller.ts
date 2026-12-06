@@ -296,6 +296,41 @@ export class ProductsController {
       res.status(400).json({ success: false, error: error.message || 'Error al anular despacho' });
     }
   }
+
+  // --- STOCK ALMACENADO ---
+
+  public async getAllStoredStock(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const list = await productsService.getAllStoredStock();
+      res.json({
+        success: true,
+        count: list.length,
+        data: list
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async adjustStoredStock(req: Request, res: Response, _next: NextFunction): Promise<void> {
+    try {
+      const id = getParamId(req);
+      const updated = await productsService.adjustStoredStock(id, req.body);
+
+      if (!updated) {
+        res.status(404).json({ success: false, error: `Registro de stock almacenado '${id}' no encontrado` });
+        return;
+      }
+
+      res.json({
+        success: true,
+        message: 'Stock almacenado actualizado correctamente',
+        data: updated
+      });
+    } catch (error: any) {
+      res.status(400).json({ success: false, error: error.message || 'Error al ajustar stock almacenado' });
+    }
+  }
 }
 
 export const productsController = new ProductsController();

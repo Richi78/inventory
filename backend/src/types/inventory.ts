@@ -1,4 +1,4 @@
-export type InventoryCategory = 'Ingrediente' | 'Material' | 'Limpieza' | 'Otros' | 'Elaborado';
+export type InventoryCategory = 'Ingrediente' | 'Material' | 'Limpieza' | 'Otros';
 
 export type StockStatus = 'urgente' | 'suficiente' | 'abastecido';
 

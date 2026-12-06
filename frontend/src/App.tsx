@@ -15,6 +15,7 @@ import { AdminUsersView } from './components/AdminUsersView.js';
 import { PastryLoading } from './components/PastryLoading.js';
 import { IconAdmin, IconClose } from './components/Icons.js';
 import { useInventoryStore } from './stores/inventoryStore.js';
+import { useStoredStockStore } from './stores/storedStockStore.js';
 import { useProductsStore } from './stores/productsStore.js';
 import { useOrderDraftStore } from './stores/orderDraftStore.js';
 import { useDispatchDraftStore } from './stores/dispatchDraftStore.js';
@@ -68,16 +69,18 @@ function MainApp() {
   useEffect(() => {
     if (!isAuthenticated) {
       useInventoryStore.getState().reset();
+      useStoredStockStore.getState().reset();
       useProductsStore.getState().reset();
       useOrderDraftStore.getState().resetAll();
       useDispatchDraftStore.getState().resetAll();
     }
   }, [isAuthenticated, activeUserId]);
 
-  // Precargar inventario una sola vez por sesión para disponibilidad compartida (Inventario, Recetas, Detalle)
+  // Precargar inventario y stock almacenado una sola vez por sesión
   useEffect(() => {
     if (isAuthenticated && canViewInventory) {
       void useInventoryStore.getState().fetchItems();
+      void useStoredStockStore.getState().fetchStoredStock();
     }
   }, [isAuthenticated, canViewInventory, activeUserId]);
 

@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import type { ProductDetail, InventoryItem, ProductFormData } from '../types/index.js';
+import type { ProductDetail, InventoryItem, ProductFormData, StoredStockItem } from '../types/index.js';
 import { useAuth } from '../context/AuthContext.js';
 import { useInventoryStore } from '../stores/inventoryStore.js';
+import { useStoredStockStore } from '../stores/storedStockStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
 import { ProductModal } from './ProductModal.js';
 import { ConfirmModal } from './ConfirmModal.js';
@@ -28,6 +29,9 @@ export const ProductsView: React.FC = () => {
   const query = searchParams.get('q') ?? '';
 
   const inventoryItems = useInventoryStore(state => state.items);
+  const storedStockItems = useStoredStockStore(state => state.items);
+  const storedStockLoaded = useStoredStockStore(state => state.loaded);
+  const fetchStoredStock = useStoredStockStore(state => state.fetchStoredStock);
   const products = useProductsStore(state => state.products);
   const loading = useProductsStore(state => state.loading);
   const loaded = useProductsStore(state => state.loaded);
@@ -63,7 +67,10 @@ export const ProductsView: React.FC = () => {
 
   useEffect(() => {
     void fetchProducts();
-  }, [fetchProducts]);
+    if (!storedStockLoaded) {
+      void fetchStoredStock();
+    }
+  }, [fetchProducts, storedStockLoaded, fetchStoredStock]);
 
   const inventoryMap = useMemo(() => {
     const map = new Map<string, InventoryItem>();
@@ -72,6 +79,14 @@ export const ProductsView: React.FC = () => {
     }
     return map;
   }, [inventoryItems]);
+
+  const storedStockMap = useMemo(() => {
+    const map = new Map<string, StoredStockItem>();
+    for (const item of storedStockItems) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [storedStockItems]);
 
   const filteredProducts = useMemo(() => {
     const q = query.toLowerCase().trim();
@@ -108,6 +123,7 @@ export const ProductsView: React.FC = () => {
   const confirmDeleteProduct = async () => {
     if (!productToDelete) return;
     await deleteProduct(productToDelete.id);
+    void fetchStoredStock({ force: true });
   };
 
   const handleSaveProduct = async (data: ProductFormData) => {
@@ -116,6 +132,7 @@ export const ProductsView: React.FC = () => {
     } else {
       await createProduct(data);
     }
+    void fetchStoredStock({ force: true });
   };
 
   const currentSearch = searchParams.toString();
@@ -239,10 +256,15 @@ export const ProductsView: React.FC = () => {
           <div className="recipes-grid">
             {paginatedProducts.map(p => {
               let missingIngredients = 0;
-              if (inventoryMap.size > 0) {
+              if (inventoryMap.size > 0 || storedStockMap.size > 0) {
                 for (const ing of p.ingredients) {
-                  const inv = inventoryMap.get(ing.itemId);
-                  if (inv && inv.quantity < ing.quantity) {
+                  const availableQty =
+                    ing.source === 'stored_stock' && ing.storedStockId
+                      ? storedStockMap.get(ing.storedStockId)?.quantity
+                      : ing.itemId
+                        ? inventoryMap.get(ing.itemId)?.quantity
+                        : undefined;
+                  if (availableQty !== undefined && availableQty < ing.quantity) {
                     missingIngredients += 1;
                   }
                 }
@@ -307,11 +329,11 @@ export const ProductsView: React.FC = () => {
                     <span className="b a">
                       Rinde: {p.yieldQuantity.toLocaleString('es-BO')} {p.yieldUnit}
                     </span>
-                    {!isDispatch && p.outputItemId && (
+                    {!isDispatch && p.storedStockId && (
                       <span className="chip recipe-meta-chip">
                         En stock:{' '}
                         {(
-                          inventoryMap.get(p.outputItemId)?.quantity ??
+                          storedStockMap.get(p.storedStockId)?.quantity ??
                           p.storedStock ??
                           0
                         ).toLocaleString('es-BO')}{' '}

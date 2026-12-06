@@ -54,7 +54,6 @@ model Item {
   movements            StockMovement[]
   ingredients          ProductIngredient[]
   consumptions         ProductionOrderConsumption[]
-  producedByProduct    Product?                     @relation("ProductOutputItem")
   dispatchConsumptions DispatchOrderConsumption[]
 
   @@map("items")
@@ -79,12 +78,11 @@ model Product {
   name             String
   type             String                @default("base") // "base" | "dispatch"
   sellableDirectly Boolean               @default(true) @map("sellable_directly")
-  outputItemId     String?               @unique @map("output_item_id")
-  outputItem       Item?                 @relation("ProductOutputItem", fields: [outputItemId], references: [id], onDelete: SetNull)
   yieldQuantity    Float                 @default(1) @map("yield_quantity")
   yieldUnit        String                @default("unidades") @map("yield_unit")
   createdAt        DateTime              @default(now()) @map("created_at")
   updatedAt        DateTime              @updatedAt @map("updated_at")
+  storedStock      StoredStock?
   ingredients      ProductIngredient[]
   orderItems       ProductionOrderItem[]
   dispatchItems    DispatchOrderItem[]
@@ -92,14 +90,46 @@ model Product {
   @@map("products")
 }
 
+model StoredStock {
+  id                     String                       @id @default(uuid(7))
+  productId              String                       @unique @map("product_id")
+  product                Product                      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity               Float                        @default(0)
+  unit                   String
+  createdAt              DateTime                     @default(now()) @map("created_at")
+  updatedAt              DateTime                     @updatedAt @map("updated_at")
+  movements              StoredStockMovement[]
+  usedInIngredients      ProductIngredient[]
+  productionConsumptions ProductionOrderConsumption[]
+  dispatchConsumptions   DispatchOrderConsumption[]
+
+  @@map("stored_stock")
+}
+
+model StoredStockMovement {
+  id               String      @id @default(uuid(7))
+  storedStockId    String      @map("stored_stock_id")
+  storedStock      StoredStock @relation(fields: [storedStockId], references: [id], onDelete: Cascade)
+  type             String      // "in" | "out" | "set"
+  amount           Float
+  previousQuantity Float       @map("previous_quantity")
+  newQuantity      Float       @map("new_quantity")
+  reason           String?
+  createdAt        DateTime    @default(now()) @map("created_at")
+
+  @@map("stored_stock_movements")
+}
+
 model ProductIngredient {
-  id        String   @id @default(uuid(7))
-  productId String   @map("product_id")
-  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  itemId    String   @map("item_id")
-  item      Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  quantity  Float    // Cantidad del insumo por 1 receta
-  createdAt DateTime @default(now()) @map("created_at")
+  id            String       @id @default(uuid(7))
+  productId     String       @map("product_id")
+  product       Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  itemId        String?      @map("item_id")
+  item          Item?        @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  storedStockId String?      @map("stored_stock_id")
+  storedStock   StoredStock? @relation(fields: [storedStockId], references: [id], onDelete: Cascade)
+  quantity      Float        // Cantidad del insumo o base por 1 receta
+  createdAt     DateTime     @default(now()) @map("created_at")
 
   @@map("product_ingredients")
 }
@@ -137,13 +167,15 @@ model ProductionOrderItem {
 }
 
 model ProductionOrderConsumption {
-  id        String          @id @default(uuid(7))
-  orderId   String          @map("order_id")
-  order     ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  itemId    String          @map("item_id")
-  item      Item            @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  quantity  Float           // Cantidad descontada del stock
-  createdAt DateTime        @default(now()) @map("created_at")
+  id            String          @id @default(uuid(7))
+  orderId       String          @map("order_id")
+  order         ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  itemId        String?         @map("item_id")
+  item          Item?           @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  storedStockId String?         @map("stored_stock_id")
+  storedStock   StoredStock?    @relation(fields: [storedStockId], references: [id], onDelete: Cascade)
+  quantity      Float           // Cantidad descontada del stock
+  createdAt     DateTime        @default(now()) @map("created_at")
 
   @@map("production_order_consumptions")
 }
@@ -179,13 +211,15 @@ model DispatchOrderItem {
 }
 
 model DispatchOrderConsumption {
-  id         String        @id @default(uuid(7))
-  dispatchId String        @map("dispatch_id")
-  dispatch   DispatchOrder @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
-  itemId     String        @map("item_id")
-  item       Item          @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  quantity   Float
-  createdAt  DateTime      @default(now()) @map("created_at")
+  id            String        @id @default(uuid(7))
+  dispatchId    String        @map("dispatch_id")
+  dispatch      DispatchOrder @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+  itemId        String?       @map("item_id")
+  item          Item?         @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  storedStockId String?       @map("stored_stock_id")
+  storedStock   StoredStock?  @relation(fields: [storedStockId], references: [id], onDelete: Cascade)
+  quantity      Float
+  createdAt     DateTime      @default(now()) @map("created_at")
 
   @@map("dispatch_order_consumptions")
 }

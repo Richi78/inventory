@@ -22,7 +22,7 @@ export const itemFormSchema = z.object({
     .string()
     .trim()
     .min(2, 'El nombre debe tener al menos 2 caracteres'),
-  category: z.enum(['Ingrediente', 'Material', 'Limpieza', 'Otros', 'Elaborado'], {
+  category: z.enum(['Ingrediente', 'Material', 'Limpieza', 'Otros'], {
     message: 'Selecciona una categoría válida'
   }),
   quantity: z
@@ -53,10 +53,15 @@ export const stockAdjustmentFormSchema = z.object({
     .optional()
 });
 
-export const productIngredientSchema = z.object({
-  itemId: z.uuidv7('Selecciona un insumo válido (UUID v7)'),
-  quantity: z.number({ message: 'Ingresa una cantidad válida' }).positive('La cantidad debe ser mayor a 0')
-});
+export const productIngredientSchema = z
+  .object({
+    itemId: z.uuidv7('Selecciona un insumo válido (UUID v7)').optional(),
+    storedStockId: z.uuidv7('Selecciona un producto almacenado válido (UUID v7)').optional(),
+    quantity: z.number({ message: 'Ingresa una cantidad válida' }).positive('La cantidad debe ser mayor a 0')
+  })
+  .refine((data) => Boolean(data.itemId) !== Boolean(data.storedStockId), {
+    message: 'Cada ingrediente debe corresponder exactamente a un insumo o a un stock almacenado'
+  });
 
 export const productFormSchema = z.object({
   name: z.string().trim().min(2, 'El nombre del producto debe tener al menos 2 caracteres'),

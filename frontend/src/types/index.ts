@@ -109,7 +109,7 @@ export interface ChangePasswordFormData {
   confirmPassword: string;
 }
 
-export type InventoryCategory = 'Ingrediente' | 'Material' | 'Limpieza' | 'Otros' | 'Elaborado';
+export type InventoryCategory = 'Ingrediente' | 'Material' | 'Limpieza' | 'Otros';
 
 export type StockStatus = 'urgente' | 'suficiente' | 'abastecido';
 
@@ -132,12 +132,33 @@ export interface StockAdjustmentPayload {
   reason?: string;
 }
 
-// PRODUCTOS / RECETAS
+// PRODUCTOS / RECETAS Y STOCK ALMACENADO
 export type ProductType = 'base' | 'dispatch';
+export type IngredientSource = 'item' | 'stored_stock';
+
+export interface StoredStockItem {
+  id: string;
+  productId: string;
+  productName: string;
+  productType: ProductType;
+  sellableDirectly: boolean;
+  quantity: number;
+  unit: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface StoredStockAdjustmentPayload {
+  type: 'in' | 'out' | 'set';
+  amount: number;
+  reason?: string;
+}
 
 export interface ProductIngredientDetail {
   id: string;
-  itemId: string;
+  source: IngredientSource;
+  itemId?: string | null;
+  storedStockId?: string | null;
   itemName: string;
   itemUnit: string;
   itemCategory?: string;
@@ -149,7 +170,7 @@ export interface ProductDetail {
   name: string;
   type: ProductType;
   sellableDirectly: boolean;
-  outputItemId?: string | null;
+  storedStockId?: string | null;
   storedStock?: number;
   yieldQuantity: number;
   yieldUnit: string;
@@ -164,11 +185,16 @@ export interface ProductFormData {
   sellableDirectly: boolean;
   yieldQuantity: number;
   yieldUnit: string;
-  ingredients: Array<{ itemId: string; quantity: number }>;
+  ingredients: Array<{
+    itemId?: string;
+    storedStockId?: string;
+    quantity: number;
+  }>;
 }
 
 // ORDEN DEL DÍA / PRODUCCIÓN
 export interface InventoryRequirement {
+  source: IngredientSource;
   itemId: string;
   itemName: string;
   itemUnit: string;
@@ -372,6 +398,7 @@ export interface DispatchOrderDetail {
     unit: string;
   }>;
   consumptions: Array<{
+    source: IngredientSource;
     itemId: string;
     itemName: string;
     itemUnit: string;
@@ -390,6 +417,7 @@ export interface DailyDispatchSummary {
     unit: string;
   }>;
   consumptionsSummary: Array<{
+    source: IngredientSource;
     itemId: string;
     itemName: string;
     itemUnit: string;

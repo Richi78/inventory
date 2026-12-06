@@ -1,5 +1,8 @@
 import {
   ProductType,
+  IngredientSource,
+  StoredStockDetail,
+  StoredStockAdjustmentDTO,
   ProductDetail,
   CreateProductDTO,
   UpdateProductDTO,
@@ -26,95 +29,268 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-interface MemoryProduct extends Omit<SeedProduct, 'outputItemId'> {
+interface MemoryProduct extends Omit<SeedProduct, 'storedStockId'> {
   type: ProductType;
   sellableDirectly: boolean;
-  outputItemId: string | null;
+  storedStockId: string | null;
 }
 
 class ProductsService {
   private memoryProducts: Map<string, MemoryProduct> = new Map();
+  private memoryStoredStock: Map<string, StoredStockDetail> = new Map();
   private memoryOrders: Map<string, ProductionOrderDetail> = new Map();
   private memoryDispatches: Map<string, DispatchOrderDetail> = new Map();
 
   constructor() {
+    const now = new Date().toISOString();
     for (const p of seedProducts) {
+      const stockId = p.storedStockId ?? null;
       this.memoryProducts.set(p.id, {
         ...p,
         type: p.type,
         sellableDirectly: p.sellableDirectly,
-        outputItemId: p.outputItemId ?? null
+        storedStockId: stockId
       });
+
+      if (p.type === 'base' && stockId) {
+        this.memoryStoredStock.set(stockId, {
+          id: stockId,
+          productId: p.id,
+          productName: p.name,
+          sellableDirectly: p.sellableDirectly,
+          quantity: 0,
+          unit: p.yieldUnit,
+          createdAt: now,
+          updatedAt: now
+        });
+      }
     }
   }
 
   private validateNoCircularIngredients(
-    allProducts: Array<{ id: string; outputItemId?: string | null; ingredients: Array<{ itemId: string }> }>,
-    targetOutputItemId: string | null | undefined,
-    ingredientItemIds: string[]
+    allProducts: Array<{
+      id: string;
+      storedStockId?: string | null;
+      ingredients: Array<{ storedStockId?: string }>;
+    }>,
+    targetStoredStockId: string | null | undefined,
+    ingredientStoredStockIds: Array<string | undefined>
   ): void {
-    if (!targetOutputItemId) return;
+    if (!targetStoredStockId) return;
 
-    const outputToProduct = new Map<string, { id: string; ingredients: Array<{ itemId: string }> }>();
+    const stockToProduct = new Map<
+      string,
+      { id: string; ingredients: Array<{ storedStockId?: string }> }
+    >();
     for (const prod of allProducts) {
-      if (prod.outputItemId) {
-        outputToProduct.set(prod.outputItemId, prod);
+      if (prod.storedStockId) {
+        stockToProduct.set(prod.storedStockId, prod);
       }
     }
 
     const visited = new Set<string>();
-    const stack = [...ingredientItemIds];
+    const stack = ingredientStoredStockIds.filter((id): id is string => Boolean(id));
 
     while (stack.length > 0) {
-      const itemId = stack.pop()!;
-      if (itemId === targetOutputItemId) {
-        throw new Error('Dependencia circular detectada: una receta no puede usarse a sí misma como ingrediente.');
+      const ssId = stack.pop()!;
+      if (ssId === targetStoredStockId) {
+        throw new Error(
+          'Dependencia circular detectada: una receta no puede usarse a sí misma como ingrediente.'
+        );
       }
-      if (visited.has(itemId)) continue;
-      visited.add(itemId);
+      if (visited.has(ssId)) continue;
+      visited.add(ssId);
 
-      const upstreamProduct = outputToProduct.get(itemId);
+      const upstreamProduct = stockToProduct.get(ssId);
       if (upstreamProduct) {
         for (const ing of upstreamProduct.ingredients) {
-          stack.push(ing.itemId);
+          if (ing.storedStockId) {
+            stack.push(ing.storedStockId);
+          }
         }
       }
     }
   }
 
-  private async ensureOutputItemPrisma(
+  private async ensureStoredStockPrisma(
     tx: any,
-    product: { id: string; name: string; yieldUnit: string; outputItemId?: string | null }
+    product: { id: string; name: string; yieldUnit: string; storedStockId?: string | null }
   ): Promise<string> {
-    if (product.outputItemId) {
-      const existingItem = await tx.item.findUnique({ where: { id: product.outputItemId } });
-      if (existingItem) {
-        return existingItem.id;
+    if (product.storedStockId) {
+      const existing = await tx.storedStock.findUnique({ where: { id: product.storedStockId } });
+      if (existing) {
+        return existing.id;
       }
     }
 
-    const createdItem = await tx.item.create({
+    const byProduct = await tx.storedStock.findUnique({ where: { productId: product.id } });
+    if (byProduct) {
+      return byProduct.id;
+    }
+
+    const created = await tx.storedStock.create({
       data: {
-        name: product.name,
-        category: 'Elaborado',
+        productId: product.id,
         quantity: 0,
-        unit: product.yieldUnit,
-        minThreshold: 0,
-        maxThreshold: 0
+        unit: product.yieldUnit
       }
     });
 
-    await tx.product.update({
-      where: { id: product.id },
-      data: { outputItemId: createdItem.id }
-    });
+    return created.id;
+  }
 
-    return createdItem.id;
+  // --------------------------------------------------------------------------
+  // STOCK ALMACENADO (PRODUCTOS ELABORADOS)
+  // --------------------------------------------------------------------------
+
+  public async getAllStoredStock(): Promise<StoredStockDetail[]> {
+    const prisma = getPrisma();
+
+    if (prisma) {
+      const rows = await prisma.storedStock.findMany({
+        include: {
+          product: {
+            select: { id: true, name: true, sellableDirectly: true }
+          }
+        },
+        orderBy: {
+          product: { name: 'asc' }
+        }
+      });
+
+      return rows.map(r => ({
+        id: r.id,
+        productId: r.productId,
+        productName: r.product.name,
+        sellableDirectly: Boolean(r.product.sellableDirectly),
+        quantity: round2(r.quantity),
+        unit: r.unit,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString()
+      }));
+    }
+
+    return Array.from(this.memoryStoredStock.values()).sort((a, b) =>
+      a.productName.localeCompare(b.productName, 'es')
+    );
+  }
+
+  public async adjustStoredStock(
+    id: string,
+    dto: StoredStockAdjustmentDTO
+  ): Promise<StoredStockDetail | undefined> {
+    const prisma = getPrisma();
+
+    if (prisma) {
+      const existing = await prisma.storedStock.findUnique({
+        where: { id },
+        include: {
+          product: { select: { id: true, name: true, sellableDirectly: true } }
+        }
+      });
+      if (!existing) return undefined;
+
+      const prevQty = round2(existing.quantity);
+      let nextQty = prevQty;
+      if (dto.type === 'in') {
+        nextQty = round2(prevQty + dto.amount);
+      } else if (dto.type === 'out') {
+        nextQty = round2(Math.max(0, prevQty - dto.amount));
+      } else {
+        nextQty = round2(Math.max(0, dto.amount));
+      }
+
+      const updated = await prisma.$transaction(async tx => {
+        const saved = await tx.storedStock.update({
+          where: { id },
+          data: { quantity: nextQty },
+          include: {
+            product: { select: { id: true, name: true, sellableDirectly: true } }
+          }
+        });
+
+        await tx.storedStockMovement.create({
+          data: {
+            storedStockId: id,
+            type: dto.type,
+            amount: round2(dto.amount),
+            previousQuantity: prevQty,
+            newQuantity: nextQty,
+            reason: dto.reason || (dto.type === 'out' ? 'Merma / Retiro manual' : 'Ajuste manual')
+          }
+        });
+
+        return saved;
+      });
+
+      return {
+        id: updated.id,
+        productId: updated.productId,
+        productName: updated.product.name,
+        sellableDirectly: Boolean(updated.product.sellableDirectly),
+        quantity: round2(updated.quantity),
+        unit: updated.unit,
+        createdAt: updated.createdAt.toISOString(),
+        updatedAt: updated.updatedAt.toISOString()
+      };
+    }
+
+    const mem = this.memoryStoredStock.get(id);
+    if (!mem) return undefined;
+
+    const prevQty = round2(mem.quantity);
+    if (dto.type === 'in') {
+      mem.quantity = round2(prevQty + dto.amount);
+    } else if (dto.type === 'out') {
+      mem.quantity = round2(Math.max(0, prevQty - dto.amount));
+    } else {
+      mem.quantity = round2(Math.max(0, dto.amount));
+    }
+    mem.updatedAt = new Date().toISOString();
+    this.memoryStoredStock.set(id, mem);
+    return { ...mem };
   }
 
   // --------------------------------------------------------------------------
   // PRODUCTOS (RECETAS)
   // --------------------------------------------------------------------------
+
+  private mapPrismaProduct(p: any): ProductDetail {
+    return {
+      id: p.id,
+      name: p.name,
+      type: (p.type === 'dispatch' ? 'dispatch' : 'base') as ProductType,
+      sellableDirectly: p.type === 'dispatch' ? false : Boolean(p.sellableDirectly),
+      storedStockId: p.storedStock?.id ?? null,
+      storedStock: p.storedStock ? round2(p.storedStock.quantity) : undefined,
+      yieldQuantity: p.yieldQuantity,
+      yieldUnit: p.yieldUnit,
+      createdAt: p.createdAt.toISOString(),
+      updatedAt: p.updatedAt.toISOString(),
+      ingredients: p.ingredients.map((ing: any) => {
+        if (ing.storedStock) {
+          return {
+            id: ing.id,
+            source: 'stored_stock' as IngredientSource,
+            storedStockId: ing.storedStockId,
+            itemName: ing.storedStock.product?.name || '(Elaborado no encontrado)',
+            itemUnit: ing.storedStock.unit,
+            itemCategory: 'Elaborado',
+            quantity: ing.quantity
+          };
+        }
+        return {
+          id: ing.id,
+          source: 'item' as IngredientSource,
+          itemId: ing.itemId,
+          itemName: ing.item?.name || '(Insumo no encontrado)',
+          itemUnit: ing.item?.unit || '',
+          itemCategory: ing.item?.category,
+          quantity: ing.quantity
+        };
+      })
+    };
+  }
 
   public async getAllProducts(): Promise<ProductDetail[]> {
     const prisma = getPrisma();
@@ -122,36 +298,20 @@ class ProductsService {
     if (prisma) {
       const prods = await prisma.product.findMany({
         include: {
-          outputItem: true,
+          storedStock: true,
           ingredients: {
             include: {
-              item: true
+              item: true,
+              storedStock: {
+                include: { product: { select: { name: true } } }
+              }
             }
           }
         },
         orderBy: { name: 'asc' }
       });
 
-      return prods.map(p => ({
-        id: p.id,
-        name: p.name,
-        type: (p.type === 'dispatch' ? 'dispatch' : 'base') as ProductType,
-        sellableDirectly: p.type === 'dispatch' ? false : Boolean(p.sellableDirectly),
-        outputItemId: p.outputItemId ?? null,
-        storedStock: p.outputItem ? round2(p.outputItem.quantity) : undefined,
-        yieldQuantity: p.yieldQuantity,
-        yieldUnit: p.yieldUnit,
-        createdAt: p.createdAt.toISOString(),
-        updatedAt: p.updatedAt.toISOString(),
-        ingredients: p.ingredients.map(ing => ({
-          id: ing.id,
-          itemId: ing.itemId,
-          itemName: ing.item.name,
-          itemUnit: ing.item.unit,
-          itemCategory: ing.item.category,
-          quantity: ing.quantity
-        }))
-      }));
+      return prods.map(p => this.mapPrismaProduct(p));
     }
 
     // Fallback en memoria
@@ -159,22 +319,35 @@ class ProductsService {
     const itemMap = new Map(items.map(i => [i.id, i]));
 
     return Array.from(this.memoryProducts.values()).map(p => {
-      const outItem = p.outputItemId ? itemMap.get(p.outputItemId) : undefined;
+      const ss = p.storedStockId ? this.memoryStoredStock.get(p.storedStockId) : undefined;
       return {
         id: p.id,
         name: p.name,
         type: p.type,
         sellableDirectly: p.type === 'dispatch' ? false : p.sellableDirectly,
-        outputItemId: p.outputItemId,
-        storedStock: outItem ? round2(outItem.quantity) : undefined,
+        storedStockId: p.storedStockId,
+        storedStock: ss ? round2(ss.quantity) : undefined,
         yieldQuantity: p.yieldQuantity,
         yieldUnit: p.yieldUnit,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         ingredients: p.ingredients.map((ing, idx) => {
-          const it = itemMap.get(ing.itemId);
+          if (ing.storedStockId) {
+            const stored = this.memoryStoredStock.get(ing.storedStockId);
+            return {
+              id: `ing-${p.id}-${idx}`,
+              source: 'stored_stock' as IngredientSource,
+              storedStockId: ing.storedStockId,
+              itemName: stored?.productName || '(Elaborado no encontrado)',
+              itemUnit: stored?.unit || '',
+              itemCategory: 'Elaborado',
+              quantity: ing.quantity
+            };
+          }
+          const it = ing.itemId ? itemMap.get(ing.itemId) : undefined;
           return {
             id: `ing-${p.id}-${idx}`,
+            source: 'item' as IngredientSource,
             itemId: ing.itemId,
             itemName: it?.name || '(Insumo no encontrado)',
             itemUnit: it?.unit || '',
@@ -198,80 +371,68 @@ class ProductsService {
 
     if (prisma) {
       const created = await prisma.$transaction(async tx => {
-        let outputItemId: string | null = null;
-        if (type === 'base') {
-          const createdItem = await tx.item.create({
-            data: {
-              name: dto.name.trim(),
-              category: 'Elaborado',
-              quantity: 0,
-              unit: dto.yieldUnit.trim(),
-              minThreshold: 0,
-              maxThreshold: 0
-            }
-          });
-          outputItemId = createdItem.id;
-        }
-
-        return tx.product.create({
+        const prod = await tx.product.create({
           data: {
             name: dto.name.trim(),
             type,
             sellableDirectly,
-            outputItemId,
             yieldQuantity: dto.yieldQuantity,
             yieldUnit: dto.yieldUnit.trim(),
             ingredients: {
               create: dto.ingredients.map(ing => ({
-                itemId: ing.itemId,
+                itemId: ing.itemId ?? null,
+                storedStockId: ing.storedStockId ?? null,
                 quantity: ing.quantity
               }))
             }
-          },
+          }
+        });
+
+        if (type === 'base') {
+          await tx.storedStock.create({
+            data: {
+              productId: prod.id,
+              quantity: 0,
+              unit: dto.yieldUnit.trim()
+            }
+          });
+        }
+
+        return tx.product.findUnique({
+          where: { id: prod.id },
           include: {
-            outputItem: true,
+            storedStock: true,
             ingredients: {
-              include: { item: true }
+              include: {
+                item: true,
+                storedStock: {
+                  include: { product: { select: { name: true } } }
+                }
+              }
             }
           }
         });
       });
 
-      return {
-        id: created.id,
-        name: created.name,
-        type: (created.type === 'dispatch' ? 'dispatch' : 'base') as ProductType,
-        sellableDirectly: created.type === 'dispatch' ? false : Boolean(created.sellableDirectly),
-        outputItemId: created.outputItemId ?? null,
-        storedStock: created.outputItem ? round2(created.outputItem.quantity) : undefined,
-        yieldQuantity: created.yieldQuantity,
-        yieldUnit: created.yieldUnit,
-        createdAt: created.createdAt.toISOString(),
-        updatedAt: created.updatedAt.toISOString(),
-        ingredients: created.ingredients.map(ing => ({
-          id: ing.id,
-          itemId: ing.itemId,
-          itemName: ing.item.name,
-          itemUnit: ing.item.unit,
-          itemCategory: ing.item.category,
-          quantity: ing.quantity
-        }))
-      };
+      return this.mapPrismaProduct(created);
     }
 
     // Fallback en memoria
     const id = `prod-${Date.now()}`;
-    let outputItemId: string | null = null;
+    let storedStockId: string | null = null;
     if (type === 'base') {
-      const createdItem = await inventoryService.create({
-        name: dto.name.trim(),
-        category: 'Elaborado',
+      storedStockId = `ss-${Date.now()}`;
+      const now = new Date().toISOString();
+      this.memoryStoredStock.set(storedStockId, {
+        id: storedStockId,
+        productId: id,
+        productName: dto.name.trim(),
+        sellableDirectly,
         quantity: 0,
         unit: dto.yieldUnit.trim(),
-        minThreshold: 0,
-        maxThreshold: 0
+        createdAt: now,
+        updatedAt: now
       });
-      outputItemId = createdItem.id;
     }
 
     const newProd: MemoryProduct = {
@@ -279,7 +440,7 @@ class ProductsService {
       name: dto.name.trim(),
       type,
       sellableDirectly,
-      outputItemId,
+      storedStockId,
       yieldQuantity: dto.yieldQuantity,
       yieldUnit: dto.yieldUnit.trim(),
       ingredients: dto.ingredients.map(i => ({ ...i }))
@@ -305,8 +466,8 @@ class ProductsService {
       if (dto.ingredients) {
         this.validateNoCircularIngredients(
           allProducts,
-          nextType === 'base' ? existing.outputItemId : null,
-          dto.ingredients.map(i => i.itemId)
+          nextType === 'base' ? existing.storedStockId : null,
+          dto.ingredients.map(i => i.storedStockId)
         );
       }
 
@@ -320,36 +481,30 @@ class ProductsService {
         if (dto.yieldUnit !== undefined) updateData.yieldUnit = dto.yieldUnit.trim();
 
         if (nextType === 'base') {
-          if (!existing.outputItemId) {
-            const createdItem = await tx.item.create({
+          if (!existing.storedStockId) {
+            await tx.storedStock.create({
               data: {
-                name: (dto.name ?? existing.name).trim(),
-                category: 'Elaborado',
+                productId: id,
                 quantity: 0,
-                unit: (dto.yieldUnit ?? existing.yieldUnit).trim(),
-                minThreshold: 0,
-                maxThreshold: 0
+                unit: (dto.yieldUnit ?? existing.yieldUnit).trim()
               }
             });
-            updateData.outputItemId = createdItem.id;
-          } else if (dto.name !== undefined || dto.yieldUnit !== undefined) {
-            await tx.item.update({
-              where: { id: existing.outputItemId },
-              data: {
-                ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-                ...(dto.yieldUnit !== undefined ? { unit: dto.yieldUnit.trim() } : {})
-              }
+          } else if (dto.yieldUnit !== undefined) {
+            await tx.storedStock.update({
+              where: { id: existing.storedStockId },
+              data: { unit: dto.yieldUnit.trim() }
             });
           }
-        } else if (existing.outputItemId) {
-          updateData.outputItemId = null;
+        } else if (existing.storedStockId) {
+          await tx.storedStock.delete({ where: { id: existing.storedStockId } });
         }
 
         if (dto.ingredients) {
           await tx.productIngredient.deleteMany({ where: { productId: id } });
           updateData.ingredients = {
             create: dto.ingredients.map(ing => ({
-              itemId: ing.itemId,
+              itemId: ing.itemId ?? null,
+              storedStockId: ing.storedStockId ?? null,
               quantity: ing.quantity
             }))
           };
@@ -372,8 +527,8 @@ class ProductsService {
     if (dto.ingredients) {
       this.validateNoCircularIngredients(
         Array.from(this.memoryProducts.values()),
-        nextType === 'base' ? existing.outputItemId : null,
-        dto.ingredients.map(i => i.itemId)
+        nextType === 'base' ? existing.storedStockId : null,
+        dto.ingredients.map(i => i.storedStockId)
       );
     }
 
@@ -385,16 +540,33 @@ class ProductsService {
     if (dto.yieldUnit !== undefined) existing.yieldUnit = dto.yieldUnit.trim();
     if (dto.ingredients !== undefined) existing.ingredients = dto.ingredients.map(i => ({ ...i }));
 
-    if (nextType === 'base' && !existing.outputItemId) {
-      const createdItem = await inventoryService.create({
-        name: existing.name,
-        category: 'Elaborado',
-        quantity: 0,
-        unit: existing.yieldUnit,
-        minThreshold: 0,
-        maxThreshold: 0
-      });
-      existing.outputItemId = createdItem.id;
+    if (nextType === 'base') {
+      if (!existing.storedStockId) {
+        const ssId = `ss-${Date.now()}`;
+        const now = new Date().toISOString();
+        existing.storedStockId = ssId;
+        this.memoryStoredStock.set(ssId, {
+          id: ssId,
+          productId: id,
+          productName: existing.name,
+          sellableDirectly: existing.sellableDirectly,
+          quantity: 0,
+          unit: existing.yieldUnit,
+          createdAt: now,
+          updatedAt: now
+        });
+      } else {
+        const ss = this.memoryStoredStock.get(existing.storedStockId);
+        if (ss) {
+          ss.productName = existing.name;
+          ss.sellableDirectly = existing.sellableDirectly;
+          ss.unit = existing.yieldUnit;
+          ss.updatedAt = new Date().toISOString();
+        }
+      }
+    } else if (existing.storedStockId) {
+      this.memoryStoredStock.delete(existing.storedStockId);
+      existing.storedStockId = null;
     }
 
     this.memoryProducts.set(id, existing);
@@ -426,7 +598,8 @@ class ProductsService {
     const products = await this.getAllProducts();
     const prodMap = new Map(products.map(p => [p.id, p]));
 
-    const neededMap = new Map<string, number>();
+    const neededItemMap = new Map<string, number>();
+    const neededStoredMap = new Map<string, number>();
 
     for (const line of items) {
       if (line.recipesCount <= 0) continue;
@@ -434,18 +607,31 @@ class ProductsService {
       if (!product) continue;
 
       for (const ing of product.ingredients) {
-        const currentNeeded = neededMap.get(ing.itemId) || 0;
-        neededMap.set(ing.itemId, currentNeeded + ing.quantity * line.recipesCount);
+        if (ing.source === 'stored_stock' && ing.storedStockId) {
+          neededStoredMap.set(
+            ing.storedStockId,
+            (neededStoredMap.get(ing.storedStockId) || 0) + ing.quantity * line.recipesCount
+          );
+        } else if (ing.itemId) {
+          neededItemMap.set(
+            ing.itemId,
+            (neededItemMap.get(ing.itemId) || 0) + ing.quantity * line.recipesCount
+          );
+        }
       }
     }
 
-    const inventory = await inventoryService.getAll();
+    const [inventory, storedList] = await Promise.all([
+      inventoryService.getAll(),
+      this.getAllStoredStock()
+    ]);
     const inventoryMap = new Map(inventory.map(i => [i.id, i]));
+    const storedMap = new Map(storedList.map(s => [s.id, s]));
 
     const requirements: InventoryRequirement[] = [];
     let shortageCount = 0;
 
-    for (const [itemId, needed] of neededMap.entries()) {
+    for (const [itemId, needed] of neededItemMap.entries()) {
       const it = inventoryMap.get(itemId);
       const available = it ? it.quantity : 0;
       const remaining = Math.max(0, available - needed);
@@ -455,14 +641,38 @@ class ProductsService {
       if (isShort) shortageCount++;
 
       requirements.push({
+        source: 'item',
         itemId,
         itemName: it?.name || '(Insumo no encontrado)',
         itemUnit: it?.unit || '',
         itemCategory: it?.category,
-        needed: Math.round(needed * 100) / 100,
-        available: Math.round(available * 100) / 100,
-        remaining: Math.round(remaining * 100) / 100,
-        shortage: Math.round(shortage * 100) / 100,
+        needed: round2(needed),
+        available: round2(available),
+        remaining: round2(remaining),
+        shortage: round2(shortage),
+        isShort
+      });
+    }
+
+    for (const [storedId, needed] of neededStoredMap.entries()) {
+      const ss = storedMap.get(storedId);
+      const available = ss ? ss.quantity : 0;
+      const remaining = Math.max(0, available - needed);
+      const isShort = needed > available;
+      const shortage = isShort ? needed - available : 0;
+
+      if (isShort) shortageCount++;
+
+      requirements.push({
+        source: 'stored_stock',
+        itemId: storedId,
+        itemName: ss?.productName || '(Elaborado no encontrado)',
+        itemUnit: ss?.unit || '',
+        itemCategory: 'Elaborado',
+        needed: round2(needed),
+        available: round2(available),
+        remaining: round2(remaining),
+        shortage: round2(shortage),
         isShort
       });
     }
@@ -564,54 +774,85 @@ class ProductsService {
           }
         });
 
-        // 2. Descontar insumos/ingredientes y registrar consumos
+        // 2. Descontar insumos o bases almacenadas consumidas
         for (const req of calc.requirements) {
-          const currentItem = await tx.item.findUnique({ where: { id: req.itemId } });
-          const currentAvailable = currentItem ? currentItem.quantity : req.available;
-          const discount = round2(Math.min(currentAvailable, req.needed));
-          const newQty = round2(Math.max(0, currentAvailable - req.needed));
+          if (req.source === 'stored_stock') {
+            const currentSs = await tx.storedStock.findUnique({ where: { id: req.itemId } });
+            const currentAvailable = currentSs ? currentSs.quantity : req.available;
+            const discount = round2(Math.min(currentAvailable, req.needed));
+            const newQty = round2(Math.max(0, currentAvailable - req.needed));
 
-          await tx.item.update({
-            where: { id: req.itemId },
-            data: { quantity: newQty }
-          });
+            await tx.storedStock.update({
+              where: { id: req.itemId },
+              data: { quantity: newQty }
+            });
 
-          await tx.stockMovement.create({
-            data: {
-              itemId: req.itemId,
-              type: 'out',
-              amount: discount,
-              previousQuantity: round2(currentAvailable),
-              newQuantity: newQty,
-              reason: `Horneado del día (${dto.date}) · ${outcome}`
-            }
-          });
+            await tx.storedStockMovement.create({
+              data: {
+                storedStockId: req.itemId,
+                type: 'out',
+                amount: discount,
+                previousQuantity: round2(currentAvailable),
+                newQuantity: newQty,
+                reason: `Horneado del día (${dto.date}) · ${outcome}`
+              }
+            });
 
-          await tx.productionOrderConsumption.create({
-            data: {
-              orderId: order.id,
-              itemId: req.itemId,
-              quantity: discount
-            }
-          });
+            await tx.productionOrderConsumption.create({
+              data: {
+                orderId: order.id,
+                storedStockId: req.itemId,
+                quantity: discount
+              }
+            });
+          } else {
+            const currentItem = await tx.item.findUnique({ where: { id: req.itemId } });
+            const currentAvailable = currentItem ? currentItem.quantity : req.available;
+            const discount = round2(Math.min(currentAvailable, req.needed));
+            const newQty = round2(Math.max(0, currentAvailable - req.needed));
+
+            await tx.item.update({
+              where: { id: req.itemId },
+              data: { quantity: newQty }
+            });
+
+            await tx.stockMovement.create({
+              data: {
+                itemId: req.itemId,
+                type: 'out',
+                amount: discount,
+                previousQuantity: round2(currentAvailable),
+                newQuantity: newQty,
+                reason: `Horneado del día (${dto.date}) · ${outcome}`
+              }
+            });
+
+            await tx.productionOrderConsumption.create({
+              data: {
+                orderId: order.id,
+                itemId: req.itemId,
+                quantity: discount
+              }
+            });
+          }
         }
 
-        // 3. Sumar lo almacenado al Stock Almacenado (Item 'Elaborado')
+        // 3. Sumar lo almacenado a la tabla StoredStock
         for (const l of normalizedLines) {
           if (l.storedQuantity <= 0) continue;
-          const outputItemId = await this.ensureOutputItemPrisma(tx, l.product);
-          const outItem = await tx.item.findUnique({ where: { id: outputItemId } });
-          const prevQty = outItem ? outItem.quantity : 0;
+          const ssId = await this.ensureStoredStockPrisma(tx, l.product);
+          const currentSs = await tx.storedStock.findUnique({ where: { id: ssId } });
+          const prevQty = currentSs ? currentSs.quantity : 0;
           const nextQty = round2(prevQty + l.storedQuantity);
 
-          await tx.item.update({
-            where: { id: outputItemId },
+          await tx.storedStock.update({
+            where: { id: ssId },
             data: { quantity: nextQty }
           });
 
-          await tx.stockMovement.create({
+          await tx.storedStockMovement.create({
             data: {
-              itemId: outputItemId,
+              storedStockId: ssId,
               type: 'in',
               amount: l.storedQuantity,
               previousQuantity: round2(prevQty),
@@ -655,11 +896,19 @@ class ProductsService {
 
     for (const req of calc.requirements) {
       const discount = Math.min(req.available, req.needed);
-      await inventoryService.adjustStock(req.itemId, {
-        type: 'out',
-        amount: req.needed,
-        reason: `Orden de producción (${dto.date})`
-      });
+      if (req.source === 'stored_stock') {
+        await this.adjustStoredStock(req.itemId, {
+          type: 'out',
+          amount: req.needed,
+          reason: `Orden de producción (${dto.date})`
+        });
+      } else {
+        await inventoryService.adjustStock(req.itemId, {
+          type: 'out',
+          amount: req.needed,
+          reason: `Orden de producción (${dto.date})`
+        });
+      }
 
       consumptions.push({
         itemId: req.itemId,
@@ -670,8 +919,8 @@ class ProductsService {
     }
 
     for (const l of normalizedLines) {
-      if (l.storedQuantity > 0 && l.product.outputItemId) {
-        await inventoryService.adjustStock(l.product.outputItemId, {
+      if (l.storedQuantity > 0 && l.product.storedStockId) {
+        await this.adjustStoredStock(l.product.storedStockId, {
           type: 'in',
           amount: l.storedQuantity,
           reason: `Producción (${dto.date}): ${l.product.name}`
@@ -756,12 +1005,22 @@ class ProductsService {
           yieldUnit: it.product.yieldUnit
         };
       }),
-      consumptions: o.consumptions.map((c: any) => ({
-        itemId: c.itemId,
-        itemName: c.item.name,
-        itemUnit: c.item.unit,
-        quantity: round2(c.quantity)
-      }))
+      consumptions: o.consumptions.map((c: any) => {
+        if (c.storedStock) {
+          return {
+            itemId: c.storedStockId,
+            itemName: c.storedStock.product?.name || '(Elaborado)',
+            itemUnit: c.storedStock.unit,
+            quantity: round2(c.quantity)
+          };
+        }
+        return {
+          itemId: c.itemId,
+          itemName: c.item?.name || '(Insumo)',
+          itemUnit: c.item?.unit || '',
+          quantity: round2(c.quantity)
+        };
+      })
     };
   }
 
@@ -776,7 +1035,10 @@ class ProductsService {
             include: { product: true }
           },
           consumptions: {
-            include: { item: true }
+            include: {
+              item: true,
+              storedStock: { include: { product: { select: { name: true } } } }
+            }
           }
         },
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }]
@@ -926,7 +1188,12 @@ class ProductsService {
         include: {
           createdBy: { select: { id: true, name: true, username: true } },
           items: { include: { product: true } },
-          consumptions: { include: { item: true } }
+          consumptions: {
+            include: {
+              item: true,
+              storedStock: { include: { product: { select: { name: true } } } }
+            }
+          }
         },
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }]
       });
@@ -1149,7 +1416,7 @@ class ProductsService {
           select: { productId: true, quantity: true }
         }),
         prisma.product.findMany({
-          select: { id: true, outputItem: { select: { quantity: true } } }
+          select: { id: true, storedStock: { select: { quantity: true } } }
         })
       ]);
 
@@ -1165,7 +1432,7 @@ class ProductsService {
       for (const p of allProducts) {
         storedStockByProduct.set(
           p.id,
-          p.outputItem ? round2(p.outputItem.quantity) : null
+          p.storedStock ? round2(p.storedStock.quantity) : null
         );
       }
 
@@ -1250,7 +1517,7 @@ class ProductsService {
       const order = await prisma.productionOrder.findUnique({
         where: { id: orderId },
         include: {
-          items: { include: { product: true } },
+          items: { include: { product: { include: { storedStock: true } } } },
           consumptions: true,
           linkedDispatches: true
         }
@@ -1258,47 +1525,70 @@ class ProductsService {
 
       if (!order) return false;
 
-      // Devolver los insumos al inventario y revertir el stock almacenado producido en una transacción
+      // Devolver los insumos/bases consumidas y revertir el stock almacenado producido en una transacción
       await prisma.$transaction(async tx => {
         for (const c of order.consumptions) {
-          const item = await tx.item.findUnique({ where: { id: c.itemId } });
-          if (item) {
-            const restoredQty = round2(item.quantity + c.quantity);
-            await tx.item.update({
-              where: { id: c.itemId },
-              data: { quantity: restoredQty }
-            });
+          if (c.storedStockId) {
+            const ss = await tx.storedStock.findUnique({ where: { id: c.storedStockId } });
+            if (ss) {
+              const restoredQty = round2(ss.quantity + c.quantity);
+              await tx.storedStock.update({
+                where: { id: c.storedStockId },
+                data: { quantity: restoredQty }
+              });
 
-            await tx.stockMovement.create({
-              data: {
-                itemId: c.itemId,
-                type: 'in',
-                amount: round2(c.quantity),
-                previousQuantity: round2(item.quantity),
-                newQuantity: restoredQty,
-                reason: `Anulación de orden (${order.date})`
-              }
-            });
-          }
-        }
-
-        for (const it of order.items) {
-          if (it.storedQuantity > 0 && it.product.outputItemId) {
-            const outItem = await tx.item.findUnique({ where: { id: it.product.outputItemId } });
-            if (outItem) {
-              const nextQty = round2(Math.max(0, outItem.quantity - it.storedQuantity));
-              const deducted = round2(Math.min(outItem.quantity, it.storedQuantity));
+              await tx.storedStockMovement.create({
+                data: {
+                  storedStockId: c.storedStockId,
+                  type: 'in',
+                  amount: round2(c.quantity),
+                  previousQuantity: round2(ss.quantity),
+                  newQuantity: restoredQty,
+                  reason: `Anulación de orden (${order.date})`
+                }
+              });
+            }
+          } else if (c.itemId) {
+            const item = await tx.item.findUnique({ where: { id: c.itemId } });
+            if (item) {
+              const restoredQty = round2(item.quantity + c.quantity);
               await tx.item.update({
-                where: { id: outItem.id },
-                data: { quantity: nextQty }
+                where: { id: c.itemId },
+                data: { quantity: restoredQty }
               });
 
               await tx.stockMovement.create({
                 data: {
-                  itemId: outItem.id,
+                  itemId: c.itemId,
+                  type: 'in',
+                  amount: round2(c.quantity),
+                  previousQuantity: round2(item.quantity),
+                  newQuantity: restoredQty,
+                  reason: `Anulación de orden (${order.date})`
+                }
+              });
+            }
+          }
+        }
+
+        for (const it of order.items) {
+          const ssId = it.product.storedStock?.id;
+          if (it.storedQuantity > 0 && ssId) {
+            const ss = await tx.storedStock.findUnique({ where: { id: ssId } });
+            if (ss) {
+              const nextQty = round2(Math.max(0, ss.quantity - it.storedQuantity));
+              const deducted = round2(Math.min(ss.quantity, it.storedQuantity));
+              await tx.storedStock.update({
+                where: { id: ss.id },
+                data: { quantity: nextQty }
+              });
+
+              await tx.storedStockMovement.create({
+                data: {
+                  storedStockId: ss.id,
                   type: 'out',
                   amount: deducted,
-                  previousQuantity: round2(outItem.quantity),
+                  previousQuantity: round2(ss.quantity),
                   newQuantity: nextQty,
                   reason: `Anulación de producción (${order.date}): ${it.product.name}`
                 }
@@ -1327,17 +1617,25 @@ class ProductsService {
     if (!order) return false;
 
     for (const c of order.consumptions) {
-      await inventoryService.adjustStock(c.itemId, {
-        type: 'in',
-        amount: c.quantity,
-        reason: `Anulación de orden (${order.date})`
-      });
+      if (this.memoryStoredStock.has(c.itemId)) {
+        await this.adjustStoredStock(c.itemId, {
+          type: 'in',
+          amount: c.quantity,
+          reason: `Anulación de orden (${order.date})`
+        });
+      } else {
+        await inventoryService.adjustStock(c.itemId, {
+          type: 'in',
+          amount: c.quantity,
+          reason: `Anulación de orden (${order.date})`
+        });
+      }
     }
 
     for (const it of order.items) {
       const prod = this.memoryProducts.get(it.productId);
-      if (it.storedQuantity > 0 && prod?.outputItemId) {
-        await inventoryService.adjustStock(prod.outputItemId, {
+      if (it.storedQuantity > 0 && prod?.storedStockId) {
+        await this.adjustStoredStock(prod.storedStockId, {
           type: 'out',
           amount: it.storedQuantity,
           reason: `Anulación de producción (${order.date}): ${it.productName}`
@@ -1363,11 +1661,16 @@ class ProductsService {
   ): Promise<OrderCalculationResult> {
     const products = await this.getAllProducts();
     const prodMap = new Map(products.map(p => [p.id, p]));
-    const inventory = await inventoryService.getAll();
+    const [inventory, storedList] = await Promise.all([
+      inventoryService.getAll(),
+      this.getAllStoredStock()
+    ]);
     const inventoryMap = new Map(inventory.map(i => [i.id, i]));
+    const storedMap = new Map(storedList.map(s => [s.id, s]));
 
-    const neededMap = new Map<string, number>();
-    const missingOutputProducts = new Map<string, { name: string; unit: string; needed: number }>();
+    const neededItemMap = new Map<string, number>();
+    const neededStoredMap = new Map<string, number>();
+    const missingStoredProducts = new Map<string, { name: string; unit: string; needed: number }>();
 
     for (const line of items) {
       if (line.quantity <= 0) continue;
@@ -1377,8 +1680,17 @@ class ProductsService {
       if (product.type === 'dispatch') {
         const factor = product.yieldQuantity > 0 ? line.quantity / product.yieldQuantity : line.quantity;
         for (const ing of product.ingredients) {
-          const currentNeeded = neededMap.get(ing.itemId) || 0;
-          neededMap.set(ing.itemId, currentNeeded + ing.quantity * factor);
+          if (ing.source === 'stored_stock' && ing.storedStockId) {
+            neededStoredMap.set(
+              ing.storedStockId,
+              (neededStoredMap.get(ing.storedStockId) || 0) + ing.quantity * factor
+            );
+          } else if (ing.itemId) {
+            neededItemMap.set(
+              ing.itemId,
+              (neededItemMap.get(ing.itemId) || 0) + ing.quantity * factor
+            );
+          }
         }
       } else {
         if (!product.sellableDirectly) {
@@ -1386,12 +1698,14 @@ class ProductsService {
             `El producto '${product.name}' es una base interna y no se despacha directamente.`
           );
         }
-        if (product.outputItemId && inventoryMap.has(product.outputItemId)) {
-          const currentNeeded = neededMap.get(product.outputItemId) || 0;
-          neededMap.set(product.outputItemId, currentNeeded + line.quantity);
+        if (product.storedStockId && storedMap.has(product.storedStockId)) {
+          neededStoredMap.set(
+            product.storedStockId,
+            (neededStoredMap.get(product.storedStockId) || 0) + line.quantity
+          );
         } else {
-          const prev = missingOutputProducts.get(product.id);
-          missingOutputProducts.set(product.id, {
+          const prev = missingStoredProducts.get(product.id);
+          missingStoredProducts.set(product.id, {
             name: product.name,
             unit: product.yieldUnit,
             needed: round2((prev?.needed ?? 0) + line.quantity)
@@ -1403,7 +1717,7 @@ class ProductsService {
     const requirements: InventoryRequirement[] = [];
     let shortageCount = 0;
 
-    for (const [itemId, needed] of neededMap.entries()) {
+    for (const [itemId, needed] of neededItemMap.entries()) {
       const it = inventoryMap.get(itemId);
       const available = it ? it.quantity : 0;
       const remaining = Math.max(0, available - needed);
@@ -1413,6 +1727,7 @@ class ProductsService {
       if (isShort) shortageCount++;
 
       requirements.push({
+        source: 'item',
         itemId,
         itemName: it?.name || '(Insumo no encontrado)',
         itemUnit: it?.unit || '',
@@ -1425,9 +1740,33 @@ class ProductsService {
       });
     }
 
-    for (const [prodId, info] of missingOutputProducts.entries()) {
+    for (const [storedId, needed] of neededStoredMap.entries()) {
+      const ss = storedMap.get(storedId);
+      const available = ss ? ss.quantity : 0;
+      const remaining = Math.max(0, available - needed);
+      const isShort = needed > available;
+      const shortage = isShort ? needed - available : 0;
+
+      if (isShort) shortageCount++;
+
+      requirements.push({
+        source: 'stored_stock',
+        itemId: storedId,
+        itemName: ss?.productName || '(Elaborado no encontrado)',
+        itemUnit: ss?.unit || '',
+        itemCategory: 'Elaborado',
+        needed: round2(needed),
+        available: round2(available),
+        remaining: round2(remaining),
+        shortage: round2(shortage),
+        isShort
+      });
+    }
+
+    for (const [prodId, info] of missingStoredProducts.entries()) {
       shortageCount++;
       requirements.push({
+        source: 'stored_stock',
         itemId: `missing-output-${prodId}`,
         itemName: `${info.name} (Stock Almacenado)`,
         itemUnit: info.unit,
@@ -1466,13 +1805,26 @@ class ProductsService {
         quantity: round2(it.quantity),
         unit: it.unit
       })),
-      consumptions: d.consumptions.map((c: any) => ({
-        itemId: c.itemId,
-        itemName: c.item.name,
-        itemUnit: c.item.unit,
-        itemCategory: c.item.category,
-        quantity: round2(c.quantity)
-      }))
+      consumptions: d.consumptions.map((c: any) => {
+        if (c.storedStock) {
+          return {
+            source: 'stored_stock' as IngredientSource,
+            itemId: c.storedStockId,
+            itemName: c.storedStock.product?.name || '(Elaborado)',
+            itemUnit: c.storedStock.unit,
+            itemCategory: 'Elaborado',
+            quantity: round2(c.quantity)
+          };
+        }
+        return {
+          source: 'item' as IngredientSource,
+          itemId: c.itemId,
+          itemName: c.item?.name || '(Insumo)',
+          itemUnit: c.item?.unit || '',
+          itemCategory: c.item?.category,
+          quantity: round2(c.quantity)
+        };
+      })
     };
   }
 
@@ -1524,36 +1876,70 @@ class ProductsService {
 
         for (const req of calc.requirements) {
           if (req.itemId.startsWith('missing-output-')) continue;
-          const currentItem = await tx.item.findUnique({ where: { id: req.itemId } });
-          if (!currentItem) continue;
 
-          const currentAvailable = currentItem.quantity;
-          const discount = round2(Math.min(currentAvailable, req.needed));
-          const newQty = round2(Math.max(0, currentAvailable - req.needed));
+          if (req.source === 'stored_stock') {
+            const currentSs = await tx.storedStock.findUnique({ where: { id: req.itemId } });
+            if (!currentSs) continue;
 
-          await tx.item.update({
-            where: { id: req.itemId },
-            data: { quantity: newQty }
-          });
+            const currentAvailable = currentSs.quantity;
+            const discount = round2(Math.min(currentAvailable, req.needed));
+            const newQty = round2(Math.max(0, currentAvailable - req.needed));
 
-          await tx.stockMovement.create({
-            data: {
-              itemId: req.itemId,
-              type: 'out',
-              amount: discount,
-              previousQuantity: round2(currentAvailable),
-              newQuantity: newQty,
-              reason: `Despacho (${dto.date})${dto.reference ? ` · ${dto.reference}` : ''}`
-            }
-          });
+            await tx.storedStock.update({
+              where: { id: req.itemId },
+              data: { quantity: newQty }
+            });
 
-          await tx.dispatchOrderConsumption.create({
-            data: {
-              dispatchId: dispatch.id,
-              itemId: req.itemId,
-              quantity: discount
-            }
-          });
+            await tx.storedStockMovement.create({
+              data: {
+                storedStockId: req.itemId,
+                type: 'out',
+                amount: discount,
+                previousQuantity: round2(currentAvailable),
+                newQuantity: newQty,
+                reason: `Despacho (${dto.date})${dto.reference ? ` · ${dto.reference}` : ''}`
+              }
+            });
+
+            await tx.dispatchOrderConsumption.create({
+              data: {
+                dispatchId: dispatch.id,
+                storedStockId: req.itemId,
+                quantity: discount
+              }
+            });
+          } else {
+            const currentItem = await tx.item.findUnique({ where: { id: req.itemId } });
+            if (!currentItem) continue;
+
+            const currentAvailable = currentItem.quantity;
+            const discount = round2(Math.min(currentAvailable, req.needed));
+            const newQty = round2(Math.max(0, currentAvailable - req.needed));
+
+            await tx.item.update({
+              where: { id: req.itemId },
+              data: { quantity: newQty }
+            });
+
+            await tx.stockMovement.create({
+              data: {
+                itemId: req.itemId,
+                type: 'out',
+                amount: discount,
+                previousQuantity: round2(currentAvailable),
+                newQuantity: newQty,
+                reason: `Despacho (${dto.date})${dto.reference ? ` · ${dto.reference}` : ''}`
+              }
+            });
+
+            await tx.dispatchOrderConsumption.create({
+              data: {
+                dispatchId: dispatch.id,
+                itemId: req.itemId,
+                quantity: discount
+              }
+            });
+          }
         }
 
         return dispatch;
@@ -1564,7 +1950,12 @@ class ProductsService {
         include: {
           createdBy: { select: { id: true, name: true, username: true } },
           items: { include: { product: true } },
-          consumptions: { include: { item: true } }
+          consumptions: {
+            include: {
+              item: true,
+              storedStock: { include: { product: { select: { name: true } } } }
+            }
+          }
         }
       });
       return this.mapPrismaDispatch(full);
@@ -1577,12 +1968,21 @@ class ProductsService {
     for (const req of calc.requirements) {
       if (req.itemId.startsWith('missing-output-')) continue;
       const discount = Math.min(req.available, req.needed);
-      await inventoryService.adjustStock(req.itemId, {
-        type: 'out',
-        amount: req.needed,
-        reason: `Despacho (${dto.date})`
-      });
+      if (req.source === 'stored_stock') {
+        await this.adjustStoredStock(req.itemId, {
+          type: 'out',
+          amount: req.needed,
+          reason: `Despacho (${dto.date})`
+        });
+      } else {
+        await inventoryService.adjustStock(req.itemId, {
+          type: 'out',
+          amount: req.needed,
+          reason: `Despacho (${dto.date})`
+        });
+      }
       consumptions.push({
+        source: req.source,
         itemId: req.itemId,
         itemName: req.itemName,
         itemUnit: req.itemUnit,
@@ -1729,7 +2129,12 @@ class ProductsService {
         include: {
           createdBy: { select: { id: true, name: true, username: true } },
           items: { include: { product: true } },
-          consumptions: { include: { item: true } }
+          consumptions: {
+            include: {
+              item: true,
+              storedStock: { include: { product: { select: { name: true } } } }
+            }
+          }
         },
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }]
       });
@@ -1796,24 +2201,46 @@ class ProductsService {
 
       await prisma.$transaction(async tx => {
         for (const c of dispatch.consumptions) {
-          const item = await tx.item.findUnique({ where: { id: c.itemId } });
-          if (item) {
-            const restoredQty = round2(item.quantity + c.quantity);
-            await tx.item.update({
-              where: { id: c.itemId },
-              data: { quantity: restoredQty }
-            });
+          if (c.storedStockId) {
+            const ss = await tx.storedStock.findUnique({ where: { id: c.storedStockId } });
+            if (ss) {
+              const restoredQty = round2(ss.quantity + c.quantity);
+              await tx.storedStock.update({
+                where: { id: c.storedStockId },
+                data: { quantity: restoredQty }
+              });
 
-            await tx.stockMovement.create({
-              data: {
-                itemId: c.itemId,
-                type: 'in',
-                amount: round2(c.quantity),
-                previousQuantity: round2(item.quantity),
-                newQuantity: restoredQty,
-                reason: `Anulación de despacho (${dispatch.date})`
-              }
-            });
+              await tx.storedStockMovement.create({
+                data: {
+                  storedStockId: c.storedStockId,
+                  type: 'in',
+                  amount: round2(c.quantity),
+                  previousQuantity: round2(ss.quantity),
+                  newQuantity: restoredQty,
+                  reason: `Anulación de despacho (${dispatch.date})`
+                }
+              });
+            }
+          } else if (c.itemId) {
+            const item = await tx.item.findUnique({ where: { id: c.itemId } });
+            if (item) {
+              const restoredQty = round2(item.quantity + c.quantity);
+              await tx.item.update({
+                where: { id: c.itemId },
+                data: { quantity: restoredQty }
+              });
+
+              await tx.stockMovement.create({
+                data: {
+                  itemId: c.itemId,
+                  type: 'in',
+                  amount: round2(c.quantity),
+                  previousQuantity: round2(item.quantity),
+                  newQuantity: restoredQty,
+                  reason: `Anulación de despacho (${dispatch.date})`
+                }
+              });
+            }
           }
         }
 
@@ -1835,11 +2262,19 @@ class ProductsService {
     }
 
     for (const c of dispatch.consumptions) {
-      await inventoryService.adjustStock(c.itemId, {
-        type: 'in',
-        amount: c.quantity,
-        reason: `Anulación de despacho (${dispatch.date})`
-      });
+      if (c.source === 'stored_stock' || this.memoryStoredStock.has(c.itemId)) {
+        await this.adjustStoredStock(c.itemId, {
+          type: 'in',
+          amount: c.quantity,
+          reason: `Anulación de despacho (${dispatch.date})`
+        });
+      } else {
+        await inventoryService.adjustStock(c.itemId, {
+          type: 'in',
+          amount: c.quantity,
+          reason: `Anulación de despacho (${dispatch.date})`
+        });
+      }
     }
 
     return this.memoryDispatches.delete(dispatchId);
