@@ -46,20 +46,21 @@ export const NumericInput = React.forwardRef<HTMLInputElement, NumericInputProps
 
     // Sincronizar cuando el prop 'value' cambia externamente
     useEffect(() => {
-      if (value === undefined || value === null || value === '') {
-        setDisplayValue('');
-        return;
-      }
-      const numProp = typeof value === 'number' ? value : parseFloat(value);
-      const currentParsed = parseFloat(displayValue);
+      setDisplayValue(prev => {
+        if (value === undefined || value === null || value === '') {
+          return '';
+        }
+        const numProp = typeof value === 'number' ? value : parseFloat(value);
+        const currentParsed = parseFloat(prev);
 
-      // Si el valor numérico parseado es idéntico al actual, no sobreescribir el texto
-      // (así se preserva si el usuario está a medio teclear "12." o "0.0")
-      if (!isNaN(numProp) && numProp === currentParsed && displayValue !== '') {
-        return;
-      }
+        // Si el valor numérico parseado es idéntico al actual, no sobreescribir el texto
+        // (así se preserva si el usuario está a medio teclear "12." o "0.0")
+        if (!isNaN(numProp) && numProp === currentParsed && prev !== '') {
+          return prev;
+        }
 
-      setDisplayValue(String(value));
+        return String(value);
+      });
     }, [value]);
 
     const cleanInput = (raw: string): string => {

@@ -15,6 +15,13 @@ router.get(
   (req, res, next) => productsController.getDailyDispatches(req, res, next)
 );
 
+// Reporte consolidado de despachos por rango de fechas: Requiere 'dispatch:view'
+router.get(
+  '/report',
+  requirePermission('dispatch:view'),
+  (req, res, next) => productsController.getDispatchReport(req, res, next)
+);
+
 // Calcular stock almacenado e insumos necesarios para un despacho: Requiere 'dispatch:view'
 router.post(
   '/calculate',

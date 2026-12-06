@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ProductDetail } from '../types/index.js';
-import { toUTCDateStr } from '../utils/orders.js';
+import { toLocalDateStr } from '../utils/orders.js';
 
 export interface DispatchLineDraft {
   productId: string;
@@ -37,7 +37,7 @@ interface DispatchDraftState {
 }
 
 export const useDispatchDraftStore = create<DispatchDraftState>((set, get) => ({
-  date: toUTCDateStr(),
+  date: toLocalDateStr(),
   reference: '',
   notes: '',
   lines: [],
@@ -118,7 +118,7 @@ export const useDispatchDraftStore = create<DispatchDraftState>((set, get) => ({
 
   resetAll: () => {
     set({
-      date: toUTCDateStr(),
+      date: toLocalDateStr(),
       reference: '',
       notes: '',
       lines: [],

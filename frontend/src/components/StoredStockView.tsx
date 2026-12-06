@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import type { StoredStockItem, StoredStockAdjustmentPayload } from '../types/index.js';
-import { useAuth } from '../context/AuthContext.js';
+import { useAuth } from '../context/useAuth.js';
 import { useStoredStockStore } from '../stores/storedStockStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
@@ -23,6 +23,7 @@ type AdjustAction = 'in' | 'out';
 export const StoredStockView: React.FC = () => {
   const { hasPermission } = useAuth();
   const canAdjust = hasPermission('inventory:adjust');
+  const canViewProducts = hasPermission('products:view');
 
   const items = useStoredStockStore(state => state.items);
   const loading = useStoredStockStore(state => state.loading);
@@ -107,6 +108,9 @@ export const StoredStockView: React.FC = () => {
         reason: reasonInput.trim() || undefined
       };
       await adjustStoredStock(modalItem.id, payload);
+      if (canViewProducts) {
+        void useProductsStore.getState().fetchProducts({ force: true });
+      }
       closeAdjustModal();
     } catch (err) {
       setModalError(err instanceof Error ? err.message : 'Error al ajustar stock almacenado');
@@ -129,7 +133,7 @@ export const StoredStockView: React.FC = () => {
       if (stockFilter === 'empty' && item.quantity > 0) return false;
       if (!term) return true;
 
-      const typeLabel = item.productType === 'base' ? 'base interna' : 'despacho directo';
+      const typeLabel = item.sellableDirectly ? 'despacho directo' : 'base interna';
       return (
         item.productName.toLowerCase().includes(term) ||
         item.unit.toLowerCase().includes(term) ||
@@ -224,7 +228,7 @@ export const StoredStockView: React.FC = () => {
       </div>
 
       {error && (
-        <div className="alert-box alert-danger" role="alert" style={{ marginBottom: '1rem' }}>
+        <div className="general-error" role="alert" style={{ marginBottom: '1rem' }}>
           <IconAlert />
           <span>{error}</span>
         </div>
@@ -247,7 +251,7 @@ export const StoredStockView: React.FC = () => {
             {query && (
               <button
                 type="button"
-                className="search-clear"
+                className="password-toggle-btn"
                 onClick={() => setQuery('')}
                 aria-label="Limpiar búsqueda"
               >
@@ -263,10 +267,8 @@ export const StoredStockView: React.FC = () => {
         <PastryLoading message="Cargando stock almacenado…" />
       ) : filteredItems.length === 0 ? (
         <div className="empty-state">
-          <div className="empty-state-icon">
-            <IconStoredStock size={28} />
-          </div>
-          <h3 style={{ margin: '0 0 0.35rem', fontSize: '1.05rem' }}>
+          <IconStoredStock size={34} />
+          <h3 style={{ margin: '0.65rem 0 0.35rem', fontSize: '1.05rem' }}>
             {query || stockFilter !== 'all'
               ? 'No hay productos almacenados que coincidan'
               : 'Aún no hay productos con stock almacenado'}
@@ -300,12 +302,19 @@ export const StoredStockView: React.FC = () => {
                 <tr key={item.id}>
                   <th scope="row">
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                      <Link to={`/productos/${item.productId}`} className="card-link">
-                        {item.productName}
-                      </Link>
+                      {canViewProducts ? (
+                        <Link
+                          to={`/productos/${item.productId}`}
+                          style={{ fontWeight: 600, color: 'var(--fg)', textDecoration: 'none' }}
+                        >
+                          {item.productName}
+                        </Link>
+                      ) : (
+                        <span style={{ fontWeight: 600, color: 'var(--fg)' }}>{item.productName}</span>
+                      )}
                       <div>
                         <span className="recipe-subtag">
-                          {item.productType === 'base' ? 'Base interna' : 'Despacho directo'}
+                          {item.sellableDirectly ? 'Despacho directo' : 'Base interna'}
                         </span>
                       </div>
                     </div>
@@ -392,7 +401,7 @@ export const StoredStockView: React.FC = () => {
 
             <form onSubmit={handleAdjustSubmit} style={{ marginTop: '1rem' }}>
               {modalError && (
-                <div className="alert-box alert-danger" role="alert" style={{ marginBottom: '0.85rem' }}>
+                <div className="general-error" role="alert" style={{ marginBottom: '0.85rem' }}>
                   <IconAlert />
                   <span>{modalError}</span>
                 </div>
@@ -422,7 +431,7 @@ export const StoredStockView: React.FC = () => {
                 />
               </label>
 
-              <div className="modal-footer">
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
                 <button
                   type="button"
                   className="sec"

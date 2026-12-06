@@ -79,8 +79,8 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
         setSaving(true);
         await onSave(validation.data);
         onClose();
-      } catch (err: any) {
-        setGeneralError(err.message || 'Error al actualizar el rol');
+      } catch (err: unknown) {
+        setGeneralError(err instanceof Error ? err.message : 'Error al actualizar el rol');
       } finally {
         setSaving(false);
       }
@@ -102,8 +102,8 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
         setSaving(true);
         await onSave(validation.data as CreateRoleFormData);
         onClose();
-      } catch (err: any) {
-        setGeneralError(err.message || 'Error al crear el rol');
+      } catch (err: unknown) {
+        setGeneralError(err instanceof Error ? err.message : 'Error al crear el rol');
       } finally {
         setSaving(false);
       }

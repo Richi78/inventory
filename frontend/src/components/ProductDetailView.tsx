@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useId } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import type { InventoryItem, ProductFormData, StoredStockItem } from '../types/index.js';
-import { useAuth } from '../context/AuthContext.js';
+import { useAuth } from '../context/useAuth.js';
 import { ApiError } from '../services/api.js';
 import { useInventoryStore } from '../stores/inventoryStore.js';
 import { useStoredStockStore } from '../stores/storedStockStore.js';

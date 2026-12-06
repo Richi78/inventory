@@ -6,7 +6,7 @@ import type {
   StockAdjustmentPayload
 } from '../types/index.js';
 import type { ItemFormData } from '../validators/schemas.js';
-import { useAuth } from '../context/AuthContext.js';
+import { useAuth } from '../context/useAuth.js';
 import { useInventoryStore } from '../stores/inventoryStore.js';
 import { ConfirmModal } from './ConfirmModal.js';
 import { ItemModal } from './ItemModal.js';
@@ -451,7 +451,7 @@ export const InventoryView: React.FC = () => {
               </table>
             </div>
 
-            {group.items.length > pageSize && (
+            {group.items.length > 10 && (
               <Pagination
                 page={currentPage}
                 totalPages={totalGroupPages}

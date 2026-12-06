@@ -32,8 +32,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
       setError(null);
       await onConfirm();
       onClose();
-    } catch (err: any) {
-      setError(err.message || 'Ocurrió un error');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Ocurrió un error');
     } finally {
       setLoading(false);
     }

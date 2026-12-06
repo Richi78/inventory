@@ -117,7 +117,12 @@ async function main() {
       where: {
         OR: [{ id: prod.id }, { name: prod.name }]
       },
-      include: { storedStock: true }
+      include: {
+        storedStock: true,
+        ingredients: {
+          include: { item: true }
+        }
+      }
     });
 
     if (!existing) {
@@ -173,7 +178,50 @@ async function main() {
       } else if (prod.storedStockId) {
         storedStockIdMap.set(prod.storedStockId, existing.storedStock.id);
       }
+    } else if (existing.type === 'dispatch') {
+      const legacyIngredientIds = existing.ingredients
+        .filter(ing => ing.item?.category === 'Elaborado')
+        .map(ing => ing.id);
+      const seedStoredIngredients = prod.ingredients.filter(ing => Boolean(ing.storedStockId));
+      const missingStoredIngredients = seedStoredIngredients.filter(ing => {
+        const resolvedId = storedStockIdMap.get(ing.storedStockId!) ?? ing.storedStockId!;
+        return !existing.ingredients.some(exIng => exIng.storedStockId === resolvedId);
+      });
+
+      if (legacyIngredientIds.length > 0 || missingStoredIngredients.length > 0) {
+        await prisma.$transaction(async tx => {
+          if (legacyIngredientIds.length > 0) {
+            await tx.productIngredient.deleteMany({
+              where: { id: { in: legacyIngredientIds } }
+            });
+          }
+          for (const ing of missingStoredIngredients) {
+            const resolvedId = storedStockIdMap.get(ing.storedStockId!) ?? ing.storedStockId!;
+            await tx.productIngredient.create({
+              data: {
+                productId: existing.id,
+                storedStockId: resolvedId,
+                quantity: ing.quantity
+              }
+            });
+          }
+        });
+        console.log(`   🔄 Receta de despacho sincronizada con StoredStock: ${existing.name}`);
+      }
     }
+  }
+
+  // 5. Limpiar ítems heredados con categoría 'Elaborado' que ya no tienen referencias
+  const removedLegacy = await prisma.item.deleteMany({
+    where: {
+      category: 'Elaborado',
+      ingredients: { none: {} },
+      consumptions: { none: {} },
+      dispatchConsumptions: { none: {} }
+    }
+  });
+  if (removedLegacy.count > 0) {
+    console.log(`   🧹 ${removedLegacy.count} ítem(s) heredado(s) 'Elaborado' limpiados.`);
   }
 
   console.log('✅ Base de datos inicializada con éxito.');

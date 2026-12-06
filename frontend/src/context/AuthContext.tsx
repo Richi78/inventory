@@ -1,25 +1,11 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import type { UserPayload } from '../types/index.js';
 import type { LoginFormData } from '../validators/schemas.js';
 import { api, ApiError } from '../services/api.js';
 import { clearClientSessionData } from '../utils/sessionCleanup.js';
+import { AuthContext } from './useAuth.js';
 
-interface AuthContextType {
-  user: UserPayload | null;
-  authLoading: boolean;
-  isAuthenticated: boolean;
-  isAdmin: boolean;
-  hasPermission: (permission: string) => boolean;
-  login: (data: LoginFormData) => Promise<void>;
-  logout: () => Promise<void>;
-  refreshUser: () => Promise<void>;
-  changePassword: (data: { newPassword: string; confirmPassword: string }) => Promise<void>;
-  permissionNotice: string | null;
-  dismissPermissionNotice: () => void;
-}
-
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const AUTH_CHANNEL_NAME = 'celiciosa_auth';
 
 function getPermissionSignature(u: UserPayload | null): string {
@@ -243,12 +229,4 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       {children}
     </AuthContext.Provider>
   );
-};
-
-export const useAuth = (): AuthContextType => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth debe ser utilizado dentro de un AuthProvider');
-  }
-  return context;
 };

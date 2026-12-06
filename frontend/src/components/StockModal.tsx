@@ -48,8 +48,8 @@ export const StockModal: React.FC<StockModalProps> = ({ item, type, onClose, onC
         reason: validation.data.reason
       });
       onClose();
-    } catch (err: any) {
-      setError(err.message || 'Error al actualizar el stock');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Error al actualizar el stock');
     } finally {
       setSaving(false);
     }

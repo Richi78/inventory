@@ -62,7 +62,7 @@ model Item {
 model StockMovement {
   id               String   @id @default(uuid(7))
   itemId           String   @map("item_id")
-  item             Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item             Item     @relation(fields: [itemId], references: [id], onDelete: Restrict)
   type             String   // "in" | "out" | "set"
   amount           Float
   previousQuantity Float    @map("previous_quantity")
@@ -109,7 +109,7 @@ model StoredStock {
 model StoredStockMovement {
   id               String      @id @default(uuid(7))
   storedStockId    String      @map("stored_stock_id")
-  storedStock      StoredStock @relation(fields: [storedStockId], references: [id], onDelete: Cascade)
+  storedStock      StoredStock @relation(fields: [storedStockId], references: [id], onDelete: Restrict)
   type             String      // "in" | "out" | "set"
   amount           Float
   previousQuantity Float       @map("previous_quantity")
@@ -125,9 +125,9 @@ model ProductIngredient {
   productId     String       @map("product_id")
   product       Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
   itemId        String?      @map("item_id")
-  item          Item?        @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item          Item?        @relation(fields: [itemId], references: [id], onDelete: Restrict)
   storedStockId String?      @map("stored_stock_id")
-  storedStock   StoredStock? @relation(fields: [storedStockId], references: [id], onDelete: Cascade)
+  storedStock   StoredStock? @relation(fields: [storedStockId], references: [id], onDelete: Restrict)
   quantity      Float        // Cantidad del insumo o base por 1 receta
   createdAt     DateTime     @default(now()) @map("created_at")
 
@@ -157,7 +157,7 @@ model ProductionOrderItem {
   orderId            String          @map("order_id")
   order              ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
   productId          String          @map("product_id")
-  product            Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  product            Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
   recipesCount       Float           @default(1) @map("recipes_count")
   usableYield        Float?          @map("usable_yield")
   storedQuantity     Float           @default(0) @map("stored_quantity")
@@ -171,9 +171,9 @@ model ProductionOrderConsumption {
   orderId       String          @map("order_id")
   order         ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
   itemId        String?         @map("item_id")
-  item          Item?           @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item          Item?           @relation(fields: [itemId], references: [id], onDelete: Restrict)
   storedStockId String?         @map("stored_stock_id")
-  storedStock   StoredStock?    @relation(fields: [storedStockId], references: [id], onDelete: Cascade)
+  storedStock   StoredStock?    @relation(fields: [storedStockId], references: [id], onDelete: Restrict)
   quantity      Float           // Cantidad descontada del stock
   createdAt     DateTime        @default(now()) @map("created_at")
 
@@ -203,7 +203,7 @@ model DispatchOrderItem {
   dispatchId String        @map("dispatch_id")
   dispatch   DispatchOrder @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
   productId  String        @map("product_id")
-  product    Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  product    Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
   quantity   Float
   unit       String
 
@@ -215,9 +215,10 @@ model DispatchOrderConsumption {
   dispatchId    String        @map("dispatch_id")
   dispatch      DispatchOrder @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
   itemId        String?       @map("item_id")
-  item          Item?         @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item          Item?         @relation(fields: [itemId], references: [id], onDelete: Restrict)
   storedStockId String?       @map("stored_stock_id")
-  storedStock   StoredStock?  @relation(fields: [storedStockId], references: [id], onDelete: Cascade)
+  storedStock   StoredStock?  @relation(fields: [storedStockId], references: [id], onDelete: Restrict)
+  purpose       String        @default("assembly") // "direct" | "assembly"
   quantity      Float
   createdAt     DateTime      @default(now()) @map("created_at")
 

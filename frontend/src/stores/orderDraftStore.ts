@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ProductDetail } from '../types/index.js';
-import { toUTCDateStr } from '../utils/orders.js';
+import { toLocalDateStr } from '../utils/orders.js';
 
 export interface OrderLineDraft {
   productId: string;
@@ -37,15 +37,11 @@ function createDefaultLine(product: ProductDetail | undefined): OrderLineDraft {
 interface OrderDraftState {
   date: string;
   notes: string;
-  outcome: string;
-  selectedTags: string[];
   lines: OrderLineDraft[];
   force: boolean;
   setDate: (date: string) => void;
   setNotes: (notes: string) => void;
-  setOutcome: (outcome: string) => void;
   setForce: (force: boolean) => void;
-  toggleTag: (tag: string) => void;
   ensureInitialized: (products: ProductDetail[]) => void;
   addLine: (products: ProductDetail[]) => void;
   removeLine: (index: number, products: ProductDetail[]) => void;
@@ -66,24 +62,14 @@ interface OrderDraftState {
 }
 
 export const useOrderDraftStore = create<OrderDraftState>((set, get) => ({
-  date: toUTCDateStr(),
+  date: toLocalDateStr(),
   notes: '',
-  outcome: 'Horneado correcto',
-  selectedTags: [],
   lines: [],
   force: false,
 
   setDate: date => set({ date }),
   setNotes: notes => set({ notes }),
-  setOutcome: outcome => set({ outcome }),
   setForce: force => set({ force }),
-
-  toggleTag: tag =>
-    set(state => ({
-      selectedTags: state.selectedTags.includes(tag)
-        ? state.selectedTags.filter(t => t !== tag)
-        : [...state.selectedTags, tag]
-    })),
 
   ensureInitialized: products => {
     if (products.length === 0) return;
@@ -230,8 +216,6 @@ export const useOrderDraftStore = create<OrderDraftState>((set, get) => ({
   resetAfterSubmit: products => {
     set({
       notes: '',
-      outcome: 'Horneado correcto',
-      selectedTags: [],
       force: false,
       lines: products.length > 0 ? [createDefaultLine(products[0])] : []
     });
@@ -239,10 +223,8 @@ export const useOrderDraftStore = create<OrderDraftState>((set, get) => ({
 
   resetAll: () => {
     set({
-      date: toUTCDateStr(),
+      date: toLocalDateStr(),
       notes: '',
-      outcome: 'Horneado correcto',
-      selectedTags: [],
       lines: [],
       force: false
     });

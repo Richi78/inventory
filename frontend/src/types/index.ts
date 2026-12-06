@@ -212,26 +212,6 @@ export interface OrderCalculationResult {
   shortageCount: number;
 }
 
-export const BAKE_OUTCOME_OPTIONS = [
-  'Horneado correcto',
-  'Se quemó',
-  'Salió crudo / mal cocido',
-  'Se echó a perder',
-  'Se cayó o rompió',
-  'Defecto de masa o textura',
-  'Prueba de receta'
-] as const;
-
-export const KITCHEN_TAG_OPTIONS = [
-  'Exceso de temperatura',
-  'Horno descalibrado',
-  'Error de pesaje',
-  'Ingrediente vencido',
-  'Desmolde difícil',
-  'Falla eléctrica',
-  'Aprobado calidad'
-] as const;
-
 export interface ProductionOrderDetail {
   id: string;
   date: string;
@@ -316,6 +296,8 @@ export interface ProductionReportProductRow {
   totalRecipes: number;
   totalExpectedYield: number;
   totalUsableYield: number;
+  directDispatched: number;
+  assemblyConsumed: number;
   totalDispatched: number;
   currentStoredStock: number | null;
   totalLoss: number;
@@ -436,4 +418,43 @@ export interface PaginatedDailyDispatchesResult {
     totalPages: number;
     totalDispatches: number;
   };
+}
+
+export interface DispatchReportProductRow {
+  productId: string;
+  productName: string;
+  productType: ProductType;
+  dispatchesCount: number;
+  totalQuantity: number;
+  unit: string;
+}
+
+export interface DispatchReportUnitTotal {
+  unit: string;
+  totalQuantity: number;
+}
+
+export interface DispatchReportConsumptionRow {
+  source: IngredientSource;
+  itemId: string;
+  itemName: string;
+  itemUnit: string;
+  itemCategory?: string;
+  totalConsumed: number;
+}
+
+export interface DispatchReportResult {
+  range: {
+    fromDate?: string;
+    toDate?: string;
+  };
+  totals: {
+    daysCount: number;
+    dispatchesCount: number;
+    distinctProductsCount: number;
+    unitTotals: DispatchReportUnitTotal[];
+  };
+  products: DispatchReportProductRow[];
+  consumptions: DispatchReportConsumptionRow[];
+  dispatches: DispatchOrderDetail[];
 }

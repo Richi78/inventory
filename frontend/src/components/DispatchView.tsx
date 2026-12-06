@@ -7,7 +7,7 @@ import { NumericInput } from './NumericInput.js';
 import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
 import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect.js';
-import { useAuth } from '../context/AuthContext.js';
+import { useAuth } from '../context/useAuth.js';
 import { useInventoryStore } from '../stores/inventoryStore.js';
 import { useStoredStockStore } from '../stores/storedStockStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
@@ -21,7 +21,7 @@ import {
   IconRefresh,
   IconClose
 } from './Icons.js';
-import { formatDateHeading, formatUTCTime, toUTCDateStr } from '../utils/orders.js';
+import { formatDateHeading, formatLocalTime, toLocalDateStr } from '../utils/orders.js';
 
 interface DispatchViewProps {
   embedded?: boolean;
@@ -92,6 +92,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
 
   const [rawCalculation, setRawCalculation] = useState<OrderCalculationResult | null>(null);
   const [calculating, setCalculating] = useState(false);
+  const [calcVersion, setCalcVersion] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -196,7 +197,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [calculationInputKey]);
+  }, [calculationInputKey, calcVersion]);
 
   const calculation = calculationInputKey ? rawCalculation : null;
 
@@ -243,6 +244,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
       setSuccessMessage(`Despacho del ${date.split('-').reverse().join('/')} registrado: ${itemsSummary}.`);
 
       resetAfterSubmit(dispatchableProducts);
+      setCalcVersion(v => v + 1);
       setPage(1);
       await fetchDailySummary();
       void fetchProducts({ force: true });
@@ -263,6 +265,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
     setSuccessMessage(
       `Despacho del ${dispatchToUndo.date.split('-').reverse().join('/')} anulado y stock devuelto.`
     );
+    setCalcVersion(v => v + 1);
     await fetchDailySummary();
     void fetchProducts({ force: true });
     if (canViewInventory) {
@@ -669,7 +672,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
               className="sec"
               style={{ fontSize: '0.8rem', padding: '0.35rem 0.65rem', minBlockSize: '32px' }}
               onClick={() => {
-                setFilterDate(toUTCDateStr());
+                setFilterDate(toLocalDateStr());
                 setPage(1);
               }}
             >
@@ -769,7 +772,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
                                 .join(' + ')}
                             </div>
                             <div className="m" style={{ fontSize: '0.76rem' }}>
-                              🕒 {formatUTCTime(d.createdAt)} UTC
+                              🕒 {formatLocalTime(d.createdAt)}
                               {d.createdByName ? ` · Por ${d.createdByName}` : ''}
                               {d.reference ? ` · ${d.reference}` : ''}
                               {d.notes ? ` · "${d.notes}"` : ''}
@@ -802,7 +805,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
           </div>
         )}
 
-        {totalDays > pageSize && (
+        {totalDays > 5 && (
           <Pagination
             page={page}
             totalPages={totalPages}

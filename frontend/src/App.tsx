@@ -1,18 +1,38 @@
-import { useEffect, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Routes, Route, Navigate } from 'react-router';
-import { AuthProvider, useAuth } from './context/AuthContext.js';
+import { AuthProvider } from './context/AuthContext.js';
+import { useAuth } from './context/useAuth.js';
 import { Navbar } from './components/Navbar.js';
 import { LoginView } from './components/LoginView.js';
-import { ChangePasswordView } from './components/ChangePasswordView.js';
-import { InventoryView } from './components/InventoryView.js';
-import { StoredStockView } from './components/StoredStockView.js';
-import { ProductsView } from './components/ProductsView.js';
-import { ProductDetailView } from './components/ProductDetailView.js';
-import { DailyOrderView } from './components/DailyOrderView.js';
-import { DispatchView } from './components/DispatchView.js';
-import { ProductionReportView } from './components/ProductionReportView.js';
-import { AdminUsersView } from './components/AdminUsersView.js';
 import { PastryLoading } from './components/PastryLoading.js';
+
+const ChangePasswordView = lazy(() =>
+  import('./components/ChangePasswordView.js').then(m => ({ default: m.ChangePasswordView }))
+);
+const InventoryView = lazy(() =>
+  import('./components/InventoryView.js').then(m => ({ default: m.InventoryView }))
+);
+const StoredStockView = lazy(() =>
+  import('./components/StoredStockView.js').then(m => ({ default: m.StoredStockView }))
+);
+const ProductsView = lazy(() =>
+  import('./components/ProductsView.js').then(m => ({ default: m.ProductsView }))
+);
+const ProductDetailView = lazy(() =>
+  import('./components/ProductDetailView.js').then(m => ({ default: m.ProductDetailView }))
+);
+const DailyOrderView = lazy(() =>
+  import('./components/DailyOrderView.js').then(m => ({ default: m.DailyOrderView }))
+);
+const DispatchView = lazy(() =>
+  import('./components/DispatchView.js').then(m => ({ default: m.DispatchView }))
+);
+const ProductionReportView = lazy(() =>
+  import('./components/ProductionReportView.js').then(m => ({ default: m.ProductionReportView }))
+);
+const AdminUsersView = lazy(() =>
+  import('./components/AdminUsersView.js').then(m => ({ default: m.AdminUsersView }))
+);
 import { IconAdmin, IconClose } from './components/Icons.js';
 import { useInventoryStore } from './stores/inventoryStore.js';
 import { useStoredStockStore } from './stores/storedStockStore.js';
@@ -134,7 +154,8 @@ function MainApp() {
             </p>
           </div>
         ) : (
-          <Routes>
+          <Suspense fallback={<PastryLoading message="Cargando vista..." />}>
+            <Routes>
             <Route path="/" element={<Navigate to={firstAllowedPath} replace />} />
 
             <Route
@@ -210,7 +231,8 @@ function MainApp() {
             />
 
             <Route path="*" element={<Navigate to={firstAllowedPath} replace />} />
-          </Routes>
+            </Routes>
+          </Suspense>
         )}
       </main>
     </div>

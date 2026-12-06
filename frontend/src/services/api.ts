@@ -19,6 +19,7 @@ import type {
   DispatchOrderDetail,
   DispatchOrderFormData,
   PaginatedDailyDispatchesResult,
+  DispatchReportResult,
   StoredStockItem,
   StoredStockAdjustmentPayload
 } from '../types/index.js';
@@ -296,6 +297,17 @@ export const api = {
       const query = qs.toString() ? `?${qs.toString()}` : '';
       const res = await request<{ success: boolean; data: PaginatedDailyDispatchesResult }>(
         `/dispatches/daily${query}`
+      );
+      return res.data;
+    },
+
+    async getReport(params?: { fromDate?: string; toDate?: string }): Promise<DispatchReportResult> {
+      const qs = new URLSearchParams();
+      if (params?.fromDate) qs.append('fromDate', params.fromDate);
+      if (params?.toDate) qs.append('toDate', params.toDate);
+      const query = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await request<{ success: boolean; data: DispatchReportResult }>(
+        `/dispatches/report${query}`
       );
       return res.data;
     },

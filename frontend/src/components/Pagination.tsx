@@ -1,4 +1,5 @@
 import React from 'react';
+import { SearchableSelect } from './SearchableSelect.js';
 
 interface PaginationProps {
   page: number;
@@ -67,18 +68,15 @@ export const Pagination: React.FC<PaginationProps> = ({
             style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem' }}
           >
             <span>Por página</span>
-            <select
+            <SearchableSelect
               aria-label={`Cantidad de ${itemLabel} por página`}
-              value={pageSize}
-              onChange={e => onPageSizeChange(Number(e.target.value))}
-              style={{ padding: '0.28rem 0.5rem', fontSize: '0.8rem', minBlockSize: '30px' }}
-            >
-              {pageSizeOptions.map(opt => (
-                <option key={opt} value={opt}>
-                  {opt}
-                </option>
-              ))}
-            </select>
+              value={String(pageSize)}
+              options={pageSizeOptions.map(opt => ({ value: String(opt), label: String(opt) }))}
+              onChange={val => onPageSizeChange(Number(val))}
+              searchable={false}
+              compact
+              style={{ inlineSize: '74px' }}
+            />
           </label>
         )}
 

@@ -44,12 +44,15 @@ function displayToIso(text: string): string | null {
 
 function formatTypedDate(raw: string): string {
   const cleaned = raw.replace(/[^\d/]/g, '');
-  if (cleaned.includes('/')) {
-    return cleaned.slice(0, 10);
+  const digits = cleaned.replace(/\//g, '').slice(0, 8);
+  if (digits.length === 0) return '';
+  if (digits.length <= 2) {
+    return digits.length === 2 && cleaned.endsWith('/') ? `${digits}/` : digits;
   }
-  const digits = cleaned.slice(0, 8);
-  if (digits.length <= 2) return digits;
-  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  if (digits.length <= 4) {
+    const base = `${digits.slice(0, 2)}/${digits.slice(2)}`;
+    return digits.length === 4 && cleaned.endsWith('/') ? `${base}/` : base;
+  }
   return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
 }
 

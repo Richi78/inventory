@@ -13,6 +13,7 @@ interface StoredStockState {
 }
 
 let activeFetchPromise: Promise<void> | null = null;
+let fetchSequence = 0;
 
 export const useStoredStockStore = create<StoredStockState>((set, get) => ({
   items: [],
@@ -26,27 +27,35 @@ export const useStoredStockStore = create<StoredStockState>((set, get) => ({
       return;
     }
 
-    if (activeFetchPromise) {
+    if (!force && activeFetchPromise) {
       return activeFetchPromise;
     }
 
-    activeFetchPromise = (async () => {
+    const requestId = ++fetchSequence;
+    const promise = (async () => {
       set((state) => ({
         loading: state.items.length === 0,
         error: null
       }));
       try {
         const data = await api.storedStock.getAll();
-        set({ items: data, loaded: true, loading: false, error: null });
+        if (requestId === fetchSequence) {
+          set({ items: data, loaded: true, loading: false, error: null });
+        }
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Error al cargar stock almacenado';
-        set({ error: message, loading: false });
+        if (requestId === fetchSequence) {
+          const message = err instanceof Error ? err.message : 'Error al cargar stock almacenado';
+          set({ error: message, loading: false });
+        }
       } finally {
-        activeFetchPromise = null;
+        if (requestId === fetchSequence) {
+          activeFetchPromise = null;
+        }
       }
     })();
 
-    return activeFetchPromise;
+    activeFetchPromise = promise;
+    return promise;
   },
 
   adjustStoredStock: async (id, payload) => {
@@ -58,6 +67,7 @@ export const useStoredStockStore = create<StoredStockState>((set, get) => ({
   },
 
   reset: () => {
+    fetchSequence += 1;
     activeFetchPromise = null;
     set({
       items: [],

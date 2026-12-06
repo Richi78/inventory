@@ -242,6 +242,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
+      e.nativeEvent.stopPropagation();
       closeDropdown(true);
       return;
     }

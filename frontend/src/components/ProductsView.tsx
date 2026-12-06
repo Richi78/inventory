@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { ProductDetail, InventoryItem, ProductFormData, StoredStockItem } from '../types/index.js';
-import { useAuth } from '../context/AuthContext.js';
+import { useAuth } from '../context/useAuth.js';
 import { useInventoryStore } from '../stores/inventoryStore.js';
 import { useStoredStockStore } from '../stores/storedStockStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
@@ -43,7 +43,7 @@ export const ProductsView: React.FC = () => {
 
   const [typeFilter, setTypeFilter] = useState<'all' | 'base' | 'dispatch'>('all');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(12);
+  const [pageSize, setPageSize] = useState(9);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductDetail | null>(null);
@@ -361,7 +361,7 @@ export const ProductsView: React.FC = () => {
             })}
           </div>
 
-          {filteredProducts.length > 12 && (
+          {filteredProducts.length > 9 && (
             <Pagination
               page={safePage}
               totalPages={totalPages}
@@ -373,7 +373,7 @@ export const ProductsView: React.FC = () => {
                 setPageSize(nextSize);
                 setPage(1);
               }}
-              pageSizeOptions={[12, 24, 48]}
+              pageSizeOptions={[9, 18, 36]}
             />
           )}
         </>

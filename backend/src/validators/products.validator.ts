@@ -14,13 +14,18 @@ export const productIngredientSchema = z
     message: 'Cada ingrediente debe referenciar un insumo o un producto almacenado'
   });
 
-export const storedStockAdjustmentSchema = z.object({
-  type: z.enum(['in', 'out', 'set'], {
-    message: 'El tipo debe ser "in", "out" o "set"'
-  }),
-  amount: z.number().min(0.001, 'La cantidad del movimiento debe ser mayor a 0'),
-  reason: z.string().trim().optional()
-});
+export const storedStockAdjustmentSchema = z
+  .object({
+    type: z.enum(['in', 'out', 'set'], {
+      message: 'El tipo debe ser "in", "out" o "set"'
+    }),
+    amount: z.number().min(0, 'La cantidad del movimiento no puede ser negativa'),
+    reason: z.string().trim().optional()
+  })
+  .refine(d => d.type === 'set' || d.amount > 0, {
+    message: 'La cantidad del movimiento debe ser mayor a 0',
+    path: ['amount']
+  });
 
 export const createProductSchema = z.object({
   name: z.string().trim().min(2, 'El nombre del producto debe tener al menos 2 caracteres'),

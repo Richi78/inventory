@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useId, useCallback } from 'react';
 import { Link, NavLink } from 'react-router';
-import { useAuth } from '../context/AuthContext.js';
+import { useAuth } from '../context/useAuth.js';
 import {
   IconInventory,
   IconRecipes,
@@ -151,8 +151,7 @@ export const Navbar: React.FC<NavbarProps> = ({ homePath }) => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const syncScheme = () => setRenderedScheme(getEffectiveScheme());
 
-    mq.addEventListener('change', syncScheme);
-    window.addEventListener('storage', (e) => {
+    const handleStorage = (e: StorageEvent) => {
       if (e.key === 'color-scheme') {
         const meta = document.querySelector('meta[name="color-scheme"]');
         if (meta) {
@@ -160,9 +159,15 @@ export const Navbar: React.FC<NavbarProps> = ({ homePath }) => {
         }
         syncScheme();
       }
-    });
+    };
 
-    return () => mq.removeEventListener('change', syncScheme);
+    mq.addEventListener('change', syncScheme);
+    window.addEventListener('storage', handleStorage);
+
+    return () => {
+      mq.removeEventListener('change', syncScheme);
+      window.removeEventListener('storage', handleStorage);
+    };
   }, []);
 
   // Two-state theme toggle per dark-mode-toggle guide:

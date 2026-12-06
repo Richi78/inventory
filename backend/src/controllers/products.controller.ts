@@ -71,7 +71,7 @@ export class ProductsController {
     }
   }
 
-  public async deleteProduct(req: Request, res: Response, next: NextFunction): Promise<void> {
+  public async deleteProduct(req: Request, res: Response, _next: NextFunction): Promise<void> {
     try {
       const id = getParamId(req);
       const deleted = await productsService.deleteProduct(id);
@@ -85,8 +85,8 @@ export class ProductsController {
         success: true,
         message: `Producto '${id}' eliminado correctamente`
       });
-    } catch (error) {
-      next(error);
+    } catch (error: any) {
+      res.status(400).json({ success: false, error: error.message || 'Error al eliminar producto' });
     }
   }
 
@@ -294,6 +294,35 @@ export class ProductsController {
       });
     } catch (error: any) {
       res.status(400).json({ success: false, error: error.message || 'Error al anular despacho' });
+    }
+  }
+
+  public async getDispatchReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const fromDate = req.query.fromDate ? String(req.query.fromDate).trim() : undefined;
+      const toDate = req.query.toDate ? String(req.query.toDate).trim() : undefined;
+
+      const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+      if (fromDate && !datePattern.test(fromDate)) {
+        res.status(400).json({ success: false, error: 'fromDate debe tener formato YYYY-MM-DD' });
+        return;
+      }
+      if (toDate && !datePattern.test(toDate)) {
+        res.status(400).json({ success: false, error: 'toDate debe tener formato YYYY-MM-DD' });
+        return;
+      }
+      if (fromDate && toDate && fromDate > toDate) {
+        res.status(400).json({ success: false, error: 'fromDate no puede ser mayor que toDate' });
+        return;
+      }
+
+      const report = await productsService.getDispatchReport({ fromDate, toDate });
+      res.json({
+        success: true,
+        data: report
+      });
+    } catch (error) {
+      next(error);
     }
   }
 
