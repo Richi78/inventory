@@ -3,6 +3,7 @@ import type { ProductDetail, ProductType, InventoryItem, ProductFormData } from 
 import { productFormSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { NumericInput } from './NumericInput.js';
+import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect.js';
 import { IconAlert, IconClose, IconPlus, IconTrash } from './Icons.js';
 import { PastryLoading } from './PastryLoading.js';
 
@@ -47,6 +48,33 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const rawOptions = useMemo(
     () => selectableItems.filter(it => it.category !== 'Elaborado'),
     [selectableItems]
+  );
+
+  const ingredientSelectOptions = useMemo<SearchableSelectOption[]>(
+    () => [
+      ...storedOptions.map(it => ({
+        value: it.id,
+        label: it.name,
+        meta: it.unit,
+        group: 'Stock Almacenado (Elaborados)'
+      })),
+      ...rawOptions.map(it => ({
+        value: it.id,
+        label: it.name,
+        meta: it.unit,
+        group: 'Insumos y Materiales',
+        keywords: it.category
+      }))
+    ],
+    [storedOptions, rawOptions]
+  );
+
+  const recipeTypeOptions = useMemo<SearchableSelectOption[]>(
+    () => [
+      { value: 'base', label: 'Receta Base (Horneado / ingresa a Stock Almacenado)' },
+      { value: 'dispatch', label: 'Producto de Despacho (Armado con bases + relleno/empaque)' }
+    ],
+    []
   );
 
   const [ingredients, setIngredients] = useState<Array<{ itemId: string; quantity: number }>>(() => {
@@ -151,13 +179,15 @@ export const ProductModal: React.FC<ProductModalProps> = ({
         <form onSubmit={handleSubmit}>
           <label>
             Tipo de receta
-            <select
-              value={type}
-              onChange={e => setType(e.target.value as ProductType)}
-            >
-              <option value="base">Receta Base (Horneado / ingresa a Stock Almacenado)</option>
-              <option value="dispatch">Producto de Despacho (Armado con bases + relleno/empaque)</option>
-            </select>
+            <div style={{ marginTop: '0.25rem' }}>
+              <SearchableSelect
+                value={type}
+                options={recipeTypeOptions}
+                onChange={val => setType(val as ProductType)}
+                searchable={false}
+                aria-label="Tipo de receta"
+              />
+            </div>
           </label>
 
           {type === 'base' && (
@@ -256,31 +286,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                       border: '1px solid var(--bd)'
                     }}
                   >
-                    <select
+                    <SearchableSelect
                       aria-label={`Insumo ${idx + 1}`}
-                      style={{ flex: '1 1 160px', minWidth: 0, width: 'auto', marginTop: 0 }}
+                      style={{ flex: '1 1 200px', minWidth: 0, width: 'auto' }}
                       value={ing.itemId}
-                      onChange={e => handleIngredientChange(idx, 'itemId', e.target.value)}
-                    >
-                      {storedOptions.length > 0 && (
-                        <optgroup label="Stock Almacenado (Elaborados)">
-                          {storedOptions.map(it => (
-                            <option key={it.id} value={it.id}>
-                              {it.name} ({it.unit})
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {rawOptions.length > 0 && (
-                        <optgroup label="Insumos y Materiales">
-                          {rawOptions.map(it => (
-                            <option key={it.id} value={it.id}>
-                              {it.name} ({it.unit})
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
+                      options={ingredientSelectOptions}
+                      onChange={val => handleIngredientChange(idx, 'itemId', val)}
+                      searchPlaceholder="Buscar insumo o base…"
+                    />
 
                     <NumericInput
                       aria-label={`Cantidad ingrediente ${idx + 1}`}

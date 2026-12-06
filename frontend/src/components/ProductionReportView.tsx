@@ -7,6 +7,7 @@ import { api } from '../services/api.js';
 import { DateInput } from './DateInput.js';
 import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
+import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect.js';
 import { IconAlert, IconReport, IconSearch, IconClose, IconRefresh } from './Icons.js';
 import {
   formatDateHeading,
@@ -56,6 +57,17 @@ export const ProductionReportView: React.FC = () => {
   const [batchPageSize, setBatchPageSize] = useState<number>(8);
 
   const isInvalidRange = Boolean(fromDate && toDate && fromDate > toDate);
+
+  const outcomeFilterOptions = useMemo<SearchableSelectOption[]>(
+    () => [
+      { value: '', label: 'Todos los resultados' },
+      ...BAKE_OUTCOME_OPTIONS.map(opt => ({
+        value: opt,
+        label: `${getOutcomeEmoji(opt)} ${opt}`
+      }))
+    ],
+    []
+  );
 
   useEffect(() => {
     if (isInvalidRange) {
@@ -275,19 +287,14 @@ export const ProductionReportView: React.FC = () => {
               >
                 Resultado del horneado
               </label>
-              <select
+              <SearchableSelect
                 id={outcomeId}
                 value={outcomeFilter}
-                onChange={e => handleOutcomeChange(e.target.value)}
-                style={{ width: '100%' }}
-              >
-                <option value="">Todos los resultados</option>
-                {BAKE_OUTCOME_OPTIONS.map(opt => (
-                  <option key={opt} value={opt}>
-                    {getOutcomeEmoji(opt)} {opt}
-                  </option>
-                ))}
-              </select>
+                options={outcomeFilterOptions}
+                onChange={handleOutcomeChange}
+                searchable={false}
+                aria-label="Resultado del horneado"
+              />
             </div>
 
             <div className="search-field" style={{ maxInlineSize: '100%' }}>

@@ -6,6 +6,7 @@ import { DateInput } from './DateInput.js';
 import { NumericInput } from './NumericInput.js';
 import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
+import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect.js';
 import { useAuth } from '../context/AuthContext.js';
 import { useInventoryStore } from '../stores/inventoryStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
@@ -48,6 +49,16 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
   const dispatchableProducts = useMemo(
     () => products.filter(p => p.type === 'dispatch' || (p.type === 'base' && p.sellableDirectly)),
     [products]
+  );
+
+  const dispatchableOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      dispatchableProducts.map(p => ({
+        value: p.id,
+        label: p.name,
+        meta: p.type === 'dispatch' ? 'Armado' : 'Directo'
+      })),
+    [dispatchableProducts]
   );
 
   const date = useDispatchDraftStore(state => state.date);
@@ -403,19 +414,15 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <select
+                    <SearchableSelect
                       id={productSelectId}
                       aria-label={`Producto despacho ${idx + 1}`}
-                      style={{ flex: '1 1 180px', minWidth: 0 }}
+                      style={{ flex: '1 1 200px', minWidth: 0, width: 'auto' }}
                       value={line.productId}
-                      onChange={e => updateLine(idx, 'productId', e.target.value)}
-                    >
-                      {dispatchableProducts.map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({p.type === 'dispatch' ? 'Armado' : 'Directo'})
-                        </option>
-                      ))}
-                    </select>
+                      options={dispatchableOptions}
+                      onChange={val => updateLine(idx, 'productId', val)}
+                      searchPlaceholder="Buscar producto a despachar…"
+                    />
 
                     <NumericInput
                       id={qtyInputId}

@@ -12,6 +12,7 @@ import { DispatchView } from './DispatchView.js';
 import { NumericInput } from './NumericInput.js';
 import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
+import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect.js';
 import { useAuth } from '../context/AuthContext.js';
 import { useInventoryStore } from '../stores/inventoryStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
@@ -60,6 +61,33 @@ export const DailyOrderView: React.FC = () => {
   const baseProducts = useMemo(
     () => products.filter(p => p.type === 'base'),
     [products]
+  );
+
+  const baseProductOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      baseProducts.map(p => ({
+        value: p.id,
+        label: p.name,
+        meta: `${p.yieldQuantity} ${p.yieldUnit}`
+      })),
+    [baseProducts]
+  );
+
+  const outcomeOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      BAKE_OUTCOME_OPTIONS.map(opt => ({
+        value: opt,
+        label: `${getOutcomeEmoji(opt)} ${opt}`
+      })),
+    []
+  );
+
+  const outcomeFilterOptions = useMemo<SearchableSelectOption[]>(
+    () => [
+      { value: '', label: 'Todos los resultados' },
+      ...outcomeOptions
+    ],
+    [outcomeOptions]
   );
 
   const fetchInventoryItems = useInventoryStore(state => state.fetchItems);
@@ -452,18 +480,14 @@ export const DailyOrderView: React.FC = () => {
             <label htmlFor={outcomeId} style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.25rem' }}>
               Resultado del horneado
             </label>
-            <select
+            <SearchableSelect
               id={outcomeId}
               value={outcome}
-              onChange={e => setOutcome(e.target.value)}
-              style={{ width: '100%' }}
-            >
-              {BAKE_OUTCOME_OPTIONS.map(opt => (
-                <option key={opt} value={opt}>
-                  {getOutcomeEmoji(opt)} {opt}
-                </option>
-              ))}
-            </select>
+              options={outcomeOptions}
+              onChange={setOutcome}
+              searchable={false}
+              aria-label="Resultado del horneado"
+            />
           </div>
 
           <div style={{ marginBottom: '1.1rem' }}>
@@ -527,19 +551,15 @@ export const DailyOrderView: React.FC = () => {
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <select
+                    <SearchableSelect
                       id={productSelectId}
                       aria-label={`Producto línea ${idx + 1}`}
-                      style={{ flex: '1 1 180px', minWidth: 0 }}
+                      style={{ flex: '1 1 200px', minWidth: 0, width: 'auto' }}
                       value={line.productId}
-                      onChange={e => handleLineChange(idx, 'productId', e.target.value)}
-                    >
-                      {baseProducts.map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
+                      options={baseProductOptions}
+                      onChange={val => handleLineChange(idx, 'productId', val)}
+                      searchPlaceholder="Buscar receta base…"
+                    />
 
                     <NumericInput
                       id={recipesInputId}
@@ -854,22 +874,19 @@ export const DailyOrderView: React.FC = () => {
             <label htmlFor={filterOutcomeId} className="m" style={{ fontSize: '0.8rem', fontWeight: 600, marginLeft: '0.25rem' }}>
               Resultado:
             </label>
-            <select
+            <SearchableSelect
               id={filterOutcomeId}
               value={filterOutcome}
-              onChange={e => {
-                setFilterOutcome(e.target.value);
+              options={outcomeFilterOptions}
+              onChange={nextVal => {
+                setFilterOutcome(nextVal);
                 setPage(1);
               }}
-              style={{ padding: '0.35rem 0.6rem', fontSize: '0.84rem' }}
-            >
-              <option value="">Todos los resultados</option>
-              {BAKE_OUTCOME_OPTIONS.map(opt => (
-                <option key={opt} value={opt}>
-                  {getOutcomeEmoji(opt)} {opt}
-                </option>
-              ))}
-            </select>
+              searchable={false}
+              compact
+              style={{ inlineSize: '195px' }}
+              aria-label="Filtrar por resultado"
+            />
             {(filterDate || filterOutcome) && (
               <button
                 type="button"

@@ -16,7 +16,9 @@ import {
   IconAlert,
   IconRecipes,
   IconClose,
-  IconChevronRight
+  IconChevronRight,
+  IconStoredStock,
+  IconDispatch
 } from './Icons.js';
 
 export const ProductsView: React.FC = () => {
@@ -246,8 +248,26 @@ export const ProductsView: React.FC = () => {
                 }
               }
 
+              const isDispatch = p.type === 'dispatch';
+
               return (
-                <article key={p.id} className="card recipe-card">
+                <article
+                  key={p.id}
+                  className={`card recipe-card ${isDispatch ? 'recipe-card--dispatch' : 'recipe-card--base'}`}
+                >
+                  <div className="recipe-card-eyebrow">
+                    <span className={`recipe-type-badge ${isDispatch ? 'is-dispatch' : 'is-base'}`}>
+                      {isDispatch ? <IconDispatch size={13} /> : <IconStoredStock size={13} />}
+                      <span>{isDispatch ? 'Producto de Despacho' : 'Receta Base'}</span>
+                    </span>
+
+                    {!isDispatch && (
+                      <span className="recipe-subtag">
+                        {p.sellableDirectly ? 'Despacho directo' : 'Base interna'}
+                      </span>
+                    )}
+                  </div>
+
                   <header className="recipe-card-header">
                     <h3 className="recipe-card-title">
                       <Link
@@ -284,13 +304,10 @@ export const ProductsView: React.FC = () => {
                   </header>
 
                   <div className="recipe-card-meta">
-                    <span className={`user-badge ${p.type === 'dispatch' ? 'admin' : 'user'}`}>
-                      {p.type === 'dispatch' ? 'Despacho' : 'Receta Base'}
-                    </span>
                     <span className="b a">
                       Rinde: {p.yieldQuantity.toLocaleString('es-BO')} {p.yieldUnit}
                     </span>
-                    {p.type === 'base' && p.outputItemId && (
+                    {!isDispatch && p.outputItemId && (
                       <span className="chip recipe-meta-chip">
                         En stock:{' '}
                         {(
@@ -314,7 +331,7 @@ export const ProductsView: React.FC = () => {
                   </div>
 
                   <p className="recipe-card-cta">
-                    <span>Ver fórmula completa</span>
+                    <span>{isDispatch ? 'Ver armado y despacho' : 'Ver fórmula base'}</span>
                     <IconChevronRight size={15} />
                   </p>
                 </article>

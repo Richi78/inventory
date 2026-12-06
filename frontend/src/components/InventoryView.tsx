@@ -13,6 +13,7 @@ import { ItemModal } from './ItemModal.js';
 import { StockModal } from './StockModal.js';
 import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
+import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect.js';
 import {
   IconPlus,
   IconMinus,
@@ -29,6 +30,12 @@ const STATUS_LABELS: Record<StockStatus, string> = {
   suficiente: 'Suficiente',
   abastecido: 'Abastecido'
 };
+
+const GROUP_BY_OPTIONS: SearchableSelectOption[] = [
+  { value: 'category', label: 'Categoría' },
+  { value: 'status', label: 'Estado de stock' },
+  { value: 'all', label: 'Lista completa paginada' }
+];
 
 const STATUS_METER_COLORS: Record<StockStatus, string> = {
   urgente: 'var(--rf)',
@@ -253,17 +260,17 @@ export const InventoryView: React.FC = () => {
             style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', fontWeight: 500 }}
           >
             Agrupar por
-            <select
+            <SearchableSelect
               value={groupBy}
-              onChange={e => {
-                setGroupBy(e.target.value as 'category' | 'status' | 'all');
+              options={GROUP_BY_OPTIONS}
+              onChange={val => {
+                setGroupBy(val as 'category' | 'status' | 'all');
                 setGroupPages({});
               }}
-            >
-              <option value="category">Categoría</option>
-              <option value="status">Estado de stock</option>
-              <option value="all">Lista completa paginada</option>
-            </select>
+              searchable={false}
+              style={{ inlineSize: '195px' }}
+              aria-label="Agrupar por"
+            />
           </label>
         </div>
       </search>

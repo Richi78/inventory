@@ -105,8 +105,13 @@ async function main() {
   }
   console.log(`   🧁 ${seedItems.length} insumos de Celiciosa cargados en el inventario.`);
 
-  // 4. Cargar Productos y Recetas (vinculando Stock Almacenado para recetas base)
-  for (const prod of seedProducts) {
+  // 4. Cargar Productos y Recetas (primero Recetas Base para vincular Stock Almacenado, luego Despacho)
+  const orderedSeedProducts = [
+    ...seedProducts.filter(p => p.type === 'base'),
+    ...seedProducts.filter(p => p.type === 'dispatch')
+  ];
+
+  for (const prod of orderedSeedProducts) {
     const existing = await prisma.product.findFirst({
       where: {
         OR: [{ id: prod.id }, { name: prod.name }]
@@ -115,24 +120,44 @@ async function main() {
 
     if (!existing) {
       await prisma.$transaction(async tx => {
-        const outputItem = await tx.item.create({
-          data: {
-            name: prod.name,
-            category: 'Elaborado',
-            quantity: 0,
-            unit: prod.yieldUnit,
-            minThreshold: 0,
-            maxThreshold: 0
+        let outputItemId: string | null = null;
+
+        if (prod.type === 'base') {
+          const existingOutputItem = prod.outputItemId
+            ? await tx.item.findFirst({
+                where: {
+                  OR: [{ id: prod.outputItemId }, { name: prod.name, category: 'Elaborado' }]
+                }
+              })
+            : null;
+
+          const outputItem =
+            existingOutputItem ??
+            (await tx.item.create({
+              data: {
+                ...(prod.outputItemId ? { id: prod.outputItemId } : {}),
+                name: prod.name,
+                category: 'Elaborado',
+                quantity: 0,
+                unit: prod.yieldUnit,
+                minThreshold: 0,
+                maxThreshold: 0
+              }
+            }));
+
+          outputItemId = outputItem.id;
+          if (prod.outputItemId) {
+            itemIdMap.set(prod.outputItemId, outputItem.id);
           }
-        });
+        }
 
         await tx.product.create({
           data: {
             id: prod.id,
             name: prod.name,
-            type: 'base',
-            sellableDirectly: true,
-            outputItemId: outputItem.id,
+            type: prod.type,
+            sellableDirectly: prod.type === 'base' ? prod.sellableDirectly : false,
+            outputItemId,
             yieldQuantity: prod.yieldQuantity,
             yieldUnit: prod.yieldUnit,
             ingredients: {
@@ -144,22 +169,30 @@ async function main() {
           }
         });
       });
-      console.log(`   📦 Receta cargada: ${prod.name} (${prod.yieldQuantity} ${prod.yieldUnit})`);
-    } else if (!existing.outputItemId && existing.type === 'base') {
-      const outputItem = await prisma.item.create({
-        data: {
-          name: existing.name,
-          category: 'Elaborado',
-          quantity: 0,
-          unit: existing.yieldUnit,
-          minThreshold: 0,
-          maxThreshold: 0
+      console.log(`   📦 Receta cargada [${prod.type}]: ${prod.name} (${prod.yieldQuantity} ${prod.yieldUnit})`);
+    } else if (existing.type === 'base') {
+      if (!existing.outputItemId) {
+        const outputItem = await prisma.item.create({
+          data: {
+            ...(prod.outputItemId ? { id: prod.outputItemId } : {}),
+            name: existing.name,
+            category: 'Elaborado',
+            quantity: 0,
+            unit: existing.yieldUnit,
+            minThreshold: 0,
+            maxThreshold: 0
+          }
+        });
+        await prisma.product.update({
+          where: { id: existing.id },
+          data: { outputItemId: outputItem.id }
+        });
+        if (prod.outputItemId) {
+          itemIdMap.set(prod.outputItemId, outputItem.id);
         }
-      });
-      await prisma.product.update({
-        where: { id: existing.id },
-        data: { outputItemId: outputItem.id }
-      });
+      } else if (prod.outputItemId) {
+        itemIdMap.set(prod.outputItemId, existing.outputItemId);
+      }
     }
   }
 

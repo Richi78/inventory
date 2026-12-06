@@ -26,7 +26,7 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-interface MemoryProduct extends SeedProduct {
+interface MemoryProduct extends Omit<SeedProduct, 'outputItemId'> {
   type: ProductType;
   sellableDirectly: boolean;
   outputItemId: string | null;
@@ -41,9 +41,9 @@ class ProductsService {
     for (const p of seedProducts) {
       this.memoryProducts.set(p.id, {
         ...p,
-        type: 'base',
-        sellableDirectly: true,
-        outputItemId: null
+        type: p.type,
+        sellableDirectly: p.sellableDirectly,
+        outputItemId: p.outputItemId ?? null
       });
     }
   }

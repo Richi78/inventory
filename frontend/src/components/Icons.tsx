@@ -229,3 +229,9 @@ export const IconCalendar: React.FC<IconProps> = ({ size = 16, className }) => (
     <line x1="3" x2="21" y1="10" y2="10" />
   </svg>
 );
+
+export const IconChevronDown: React.FC<IconProps> = ({ size = 15, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+);
