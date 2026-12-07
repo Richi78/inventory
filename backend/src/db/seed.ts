@@ -126,41 +126,41 @@ async function main() {
     });
 
     if (!existing) {
-      await prisma.$transaction(async tx => {
-        await tx.product.create({
-          data: {
-            id: prod.id,
-            name: prod.name,
-            type: prod.type,
-            sellableDirectly: prod.type === 'base' ? prod.sellableDirectly : false,
-            yieldQuantity: prod.yieldQuantity,
-            yieldUnit: prod.yieldUnit,
-            ingredients: {
-              create: prod.ingredients.map(ing => ({
-                itemId: ing.itemId ? (itemIdMap.get(ing.itemId) ?? ing.itemId) : null,
-                storedStockId: ing.storedStockId
-                  ? (storedStockIdMap.get(ing.storedStockId) ?? ing.storedStockId)
-                  : null,
-                quantity: ing.quantity
-              }))
-            }
-          }
-        });
-
-        if (prod.type === 'base') {
-          const createdStock = await tx.storedStock.create({
-            data: {
-              ...(prod.storedStockId ? { id: prod.storedStockId } : {}),
-              productId: prod.id,
-              quantity: 0,
-              unit: prod.yieldUnit
-            }
-          });
-          if (prod.storedStockId) {
-            storedStockIdMap.set(prod.storedStockId, createdStock.id);
-          }
-        }
+      const createdProduct = await prisma.product.create({
+        data: {
+          id: prod.id,
+          name: prod.name,
+          type: prod.type,
+          sellableDirectly: prod.type === 'base' ? prod.sellableDirectly : false,
+          yieldQuantity: prod.yieldQuantity,
+          yieldUnit: prod.yieldUnit,
+          ingredients: {
+            create: prod.ingredients.map(ing => ({
+              itemId: ing.itemId ? (itemIdMap.get(ing.itemId) ?? ing.itemId) : null,
+              storedStockId: ing.storedStockId
+                ? (storedStockIdMap.get(ing.storedStockId) ?? ing.storedStockId)
+                : null,
+              quantity: ing.quantity
+            }))
+          },
+          ...(prod.type === 'base'
+            ? {
+                storedStock: {
+                  create: {
+                    ...(prod.storedStockId ? { id: prod.storedStockId } : {}),
+                    quantity: 0,
+                    unit: prod.yieldUnit
+                  }
+                }
+              }
+            : {})
+        },
+        include: { storedStock: true }
       });
+
+      if (prod.type === 'base' && prod.storedStockId && createdProduct.storedStock) {
+        storedStockIdMap.set(prod.storedStockId, createdProduct.storedStock.id);
+      }
       console.log(`   📦 Receta cargada [${prod.type}]: ${prod.name} (${prod.yieldQuantity} ${prod.yieldUnit})`);
     } else if (existing.type === 'base') {
       if (!existing.storedStock) {
@@ -189,23 +189,25 @@ async function main() {
       });
 
       if (legacyIngredientIds.length > 0 || missingStoredIngredients.length > 0) {
-        await prisma.$transaction(async tx => {
-          if (legacyIngredientIds.length > 0) {
-            await tx.productIngredient.deleteMany({
-              where: { id: { in: legacyIngredientIds } }
-            });
-          }
-          for (const ing of missingStoredIngredients) {
-            const resolvedId = storedStockIdMap.get(ing.storedStockId!) ?? ing.storedStockId!;
-            await tx.productIngredient.create({
-              data: {
-                productId: existing.id,
-                storedStockId: resolvedId,
-                quantity: ing.quantity
-              }
-            });
-          }
-        });
+        await prisma.$transaction(
+          async tx => {
+            if (legacyIngredientIds.length > 0) {
+              await tx.productIngredient.deleteMany({
+                where: { id: { in: legacyIngredientIds } }
+              });
+            }
+            if (missingStoredIngredients.length > 0) {
+              await tx.productIngredient.createMany({
+                data: missingStoredIngredients.map(ing => ({
+                  productId: existing.id,
+                  storedStockId: storedStockIdMap.get(ing.storedStockId!) ?? ing.storedStockId!,
+                  quantity: ing.quantity
+                }))
+              });
+            }
+          },
+          { timeout: 20000 }
+        );
         console.log(`   🔄 Receta de despacho sincronizada con StoredStock: ${existing.name}`);
       }
     }
