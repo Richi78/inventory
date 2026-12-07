@@ -1,4 +1,3 @@
-import bcrypt from 'bcryptjs';
 import { User, RoleDTO, ALL_ADMIN_PERMISSIONS, DEFAULT_USER_PERMISSIONS } from '../types/auth.js';
 
 const now = new Date().toISOString();
@@ -59,16 +58,14 @@ export const seedRoles: RoleDTO[] = [
   }
 ];
 
-// Usuarios por defecto para pruebas:
-// Admin: 'admin@celiciosa.com'  / Contraseña: 'Password123!'
-// User:  'usuario@celiciosa.com' / Contraseña: 'User123!'
+// Usuarios iniciales del taller (con hashes exportados de Supabase)
 export const seedUsers: User[] = [
   {
     id: '01950000-0000-7000-8000-000000000201',
     name: 'Administrador del Taller',
     email: 'admin@celiciosa.com',
-    username: 'admin',
-    passwordHash: bcrypt.hashSync('Password123!', 10),
+    username: 'alexriv',
+    passwordHash: '$2b$10$n3yekSiIazripsn.RtdgkeVz.cyoD/GhP3phHZyykrOMqS9urdbY.',
     mustChangePassword: false,
     role: 'admin',
     roleIds: [SEED_ROLE_IDS.admin],
@@ -77,18 +74,60 @@ export const seedUsers: User[] = [
     createdAt: now,
     updatedAt: now
   },
-  // {
-  //   id: '01950000-0000-7000-8000-000000000202',
-  //   name: '',
-  //   email: 'usuario@celiciosa.com',
-  //   username: 'operador',
-  //   passwordHash: bcrypt.hashSync('User123!', 10),
-  //   mustChangePassword: false,
-  //   role: 'user',
-  //   roleIds: [SEED_ROLE_IDS.operator],
-  //   roleNames: ['Operador de Taller'],
-  //   permissions: [...DEFAULT_USER_PERMISSIONS],
-  //   createdAt: now,
-  //   updatedAt: now
-  // }
+  {
+    id: '01950000-0000-7000-8000-000000000202',
+    name: 'Evelyn Rivera',
+    email: 'celiciosaglutenfree@gmail.com',
+    username: 'eve',
+    passwordHash: '$2b$10$OSXf/wxCxOBG3sVAb8XPHeJO/5ln/EuyLU6oHwxIVgBWX/I9UjrWa',
+    mustChangePassword: true,
+    role: 'user',
+    roleIds: [SEED_ROLE_IDS.operator],
+    roleNames: ['Operador de Taller'],
+    permissions: [...DEFAULT_USER_PERMISSIONS],
+    createdAt: now,
+    updatedAt: now
+  },
+  {
+    id: '01950000-0000-7000-8000-000000000203',
+    name: 'Noelia Delgado',
+    email: 'celiciosaglutenfreenoe@gmail.com',
+    username: 'noe',
+    passwordHash: '$2b$10$ubvlLmfBw/MYftvujaP2W.nYIiv9JukEyKQu9CRWLqtSmu6ZKKvPS',
+    mustChangePassword: false,
+    role: 'user',
+    roleIds: [SEED_ROLE_IDS.operator],
+    roleNames: ['Operador de Taller'],
+    permissions: [...DEFAULT_USER_PERMISSIONS],
+    createdAt: now,
+    updatedAt: now
+  },
+  {
+    id: '01950000-0000-7000-8000-000000000204',
+    name: 'Monica Olmos',
+    email: 'celiciosaglutenfreemoni@gmail.com',
+    username: 'moni',
+    passwordHash: '$2b$10$tc/MvNEJIyj4rMSkFH.PwOboudmB7TwIVGRT6zATPhZpnSHYXsi4.',
+    mustChangePassword: false,
+    role: 'user',
+    roleIds: [SEED_ROLE_IDS.operator],
+    roleNames: ['Operador de Taller'],
+    permissions: [...DEFAULT_USER_PERMISSIONS],
+    createdAt: now,
+    updatedAt: now
+  },
+  {
+    id: '01950000-0000-7000-8000-000000000205',
+    name: 'Antonio Rivera',
+    email: 'celiciosaglutenfreepavel@gmail.com',
+    username: 'pavel',
+    passwordHash: '$2b$10$/oXitJhvRiGtEaWYvMrd9OTDxw.Ff0A7pXe5K9ZRzEH2XXjUcgCWm',
+    mustChangePassword: false,
+    role: 'user',
+    roleIds: [SEED_ROLE_IDS.operator],
+    roleNames: ['Operador de Taller'],
+    permissions: [...DEFAULT_USER_PERMISSIONS],
+    createdAt: now,
+    updatedAt: now
+  }
 ];
