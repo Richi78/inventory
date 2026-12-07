@@ -6,6 +6,7 @@ import { useStoredStockStore } from '../stores/storedStockStore.js';
 import { useProductsStore } from '../stores/productsStore.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { NumericInput } from './NumericInput.js';
+import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
 import {
   IconStoredStock,
@@ -37,6 +38,8 @@ export const StoredStockView: React.FC = () => {
 
   const [query, setQuery] = useState('');
   const [stockFilter, setStockFilter] = useState<StockFilter>('all');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [refreshing, setRefreshing] = useState(false);
 
   // Modal de ajuste acumulativo
@@ -142,6 +145,13 @@ export const StoredStockView: React.FC = () => {
     });
   }, [items, query, stockFilter]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedItems = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredItems.slice(start, start + pageSize);
+  }, [filteredItems, safePage, pageSize]);
+
   const tableLabelStyle: CSSProperties = {
     '--label-2': "'Stock acumulado'",
     '--label-3': "'Actualizado'",
@@ -186,7 +196,10 @@ export const StoredStockView: React.FC = () => {
         <button
           type="button"
           className={`kpi-card ${stockFilter === 'all' ? 'active' : ''}`}
-          onClick={() => setStockFilter('all')}
+          onClick={() => {
+            setStockFilter('all');
+            setPage(1);
+          }}
           aria-pressed={stockFilter === 'all'}
         >
           <span className="kpi-label">Productos elaborados</span>
@@ -199,7 +212,10 @@ export const StoredStockView: React.FC = () => {
         <button
           type="button"
           className={`kpi-card ${stockFilter === 'available' ? 'active' : ''}`}
-          onClick={() => setStockFilter(stockFilter === 'available' ? 'all' : 'available')}
+          onClick={() => {
+            setStockFilter(stockFilter === 'available' ? 'all' : 'available');
+            setPage(1);
+          }}
           aria-pressed={stockFilter === 'available'}
         >
           <span className="kpi-label" style={{ color: 'var(--gf)' }}>
@@ -216,7 +232,10 @@ export const StoredStockView: React.FC = () => {
         <button
           type="button"
           className={`kpi-card ${stockFilter === 'empty' ? 'active' : ''}`}
-          onClick={() => setStockFilter(stockFilter === 'empty' ? 'all' : 'empty')}
+          onClick={() => {
+            setStockFilter(stockFilter === 'empty' ? 'all' : 'empty');
+            setPage(1);
+          }}
           aria-pressed={stockFilter === 'empty'}
         >
           <span className="kpi-label">Sin stock</span>
@@ -244,7 +263,10 @@ export const StoredStockView: React.FC = () => {
             <input
               type="search"
               value={query}
-              onChange={e => setQuery(e.target.value)}
+              onChange={e => {
+                setQuery(e.target.value);
+                setPage(1);
+              }}
               placeholder="Buscar producto elaborado, tipo o unidad…"
               aria-label="Buscar en stock almacenado"
             />
@@ -252,7 +274,10 @@ export const StoredStockView: React.FC = () => {
               <button
                 type="button"
                 className="password-toggle-btn"
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setQuery('');
+                  setPage(1);
+                }}
                 aria-label="Limpiar búsqueda"
               >
                 <IconClose size={14} />
@@ -280,6 +305,7 @@ export const StoredStockView: React.FC = () => {
           </p>
         </div>
       ) : (
+        <>
         <div
           className="wrap"
           tabIndex={0}
@@ -298,7 +324,7 @@ export const StoredStockView: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {filteredItems.map(item => (
+              {paginatedItems.map(item => (
                 <tr key={item.id}>
                   <th scope="row">
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
@@ -369,6 +395,22 @@ export const StoredStockView: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {filteredItems.length > 10 && (
+          <Pagination
+            page={safePage}
+            totalPages={totalPages}
+            totalItems={filteredItems.length}
+            pageSize={pageSize}
+            itemLabel="productos"
+            onPageChange={setPage}
+            onPageSizeChange={nextSize => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+            pageSizeOptions={[10, 20, 50]}
+          />
+        )}
+        </>
       )}
 
       {/* Modal de ajuste acumulativo */}
