@@ -22,13 +22,18 @@ export const updateItemSchema = z.object({
   maxThreshold: z.number().min(0, 'El umbral máximo no puede ser negativo').optional()
 });
 
-export const stockAdjustmentSchema = z.object({
-  type: z.enum(['in', 'out', 'set'], {
-    message: 'El tipo debe ser "in" (compra/ingreso), "out" (retiro/uso) o "set" (ajuste fijo)'
-  }),
-  amount: z.number().min(0.001, 'La cantidad del movimiento debe ser mayor a 0'),
-  reason: z.string().trim().optional()
-});
+export const stockAdjustmentSchema = z
+  .object({
+    type: z.enum(['in', 'out', 'set'], {
+      message: 'El tipo debe ser "in" (compra/ingreso), "out" (retiro/uso) o "set" (ajuste fijo)'
+    }),
+    amount: z.number().min(0, 'La cantidad del movimiento no puede ser negativa'),
+    reason: z.string().trim().optional()
+  })
+  .refine(d => d.type === 'set' || d.amount > 0, {
+    message: 'La cantidad del movimiento debe ser mayor a 0',
+    path: ['amount']
+  });
 
 export type CreateItemInput = z.infer<typeof createItemSchema>;
 export type UpdateItemInput = z.infer<typeof updateItemSchema>;

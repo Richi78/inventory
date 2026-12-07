@@ -53,22 +53,43 @@ export const stockAdjustmentFormSchema = z.object({
     .optional()
 });
 
-export const productIngredientSchema = z.object({
-  itemId: z.string().trim().min(1, 'Selecciona un insumo'),
-  quantity: z.number({ message: 'Ingresa una cantidad válida' }).positive('La cantidad debe ser mayor a 0')
-});
+export const productIngredientSchema = z
+  .object({
+    itemId: z.uuidv7('Selecciona un insumo válido (UUID v7)').optional(),
+    storedStockId: z.uuidv7('Selecciona un producto almacenado válido (UUID v7)').optional(),
+    quantity: z.number({ message: 'Ingresa una cantidad válida' }).positive('La cantidad debe ser mayor a 0')
+  })
+  .refine((data) => Boolean(data.itemId) !== Boolean(data.storedStockId), {
+    message: 'Cada ingrediente debe corresponder exactamente a un insumo o a un stock almacenado'
+  });
 
 export const productFormSchema = z.object({
   name: z.string().trim().min(2, 'El nombre del producto debe tener al menos 2 caracteres'),
+  type: z.enum(['base', 'dispatch']).default('base'),
+  sellableDirectly: z.boolean().default(true),
   yieldQuantity: z.number({ message: 'Ingresa un número válido' }).positive('El rendimiento debe ser mayor a 0'),
   yieldUnit: z.string().trim().min(1, 'La unidad de rendimiento es obligatoria (ej. bandejas de 4 unidades)'),
   ingredients: z.array(productIngredientSchema).min(1, 'Debes agregar al menos un insumo en la receta')
 });
 
 export const orderItemLineSchema = z.object({
-  productId: z.string().trim().min(1, 'Selecciona un producto'),
+  productId: z.uuidv7('Selecciona un producto válido (UUID v7)'),
   recipesCount: z.number({ message: 'Ingresa un número válido' }).positive('Las recetas deben ser mayor a 0'),
-  usableYield: z.number({ message: 'Ingresa un número válido' }).min(0, 'No puede ser negativo').optional()
+  usableYield: z.number({ message: 'Ingresa un número válido' }).min(0, 'No puede ser negativo').optional(),
+  dispatchNowQuantity: z.number({ message: 'Ingresa un número válido' }).min(0, 'No puede ser negativo').optional()
+});
+
+export const dispatchItemLineSchema = z.object({
+  productId: z.uuidv7('Selecciona un producto válido (UUID v7)'),
+  quantity: z.number({ message: 'Ingresa una cantidad válida' }).positive('La cantidad debe ser mayor a 0')
+});
+
+export const dispatchOrderFormSchema = z.object({
+  date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inválida (YYYY-MM-DD)'),
+  reference: z.string().trim().optional(),
+  notes: z.string().trim().optional(),
+  force: z.boolean().default(false),
+  items: z.array(dispatchItemLineSchema).min(1, 'Debes agregar al menos un producto a despachar')
 });
 
 export const productionOrderFormSchema = z.object({
@@ -103,7 +124,7 @@ export const createUserSchema = z.object({
     .regex(/^[a-zA-Z0-9_.-]+$/, 'Solo letras, números, puntos, guiones y guiones bajos'),
   password: z.string().optional().or(z.literal('')),
   role: z.enum(['admin', 'user'], { message: 'El rol debe ser Administrador u Operador' }).optional(),
-  roleIds: z.array(z.string()).min(1, 'Debes seleccionar al menos un rol para el usuario'),
+  roleIds: z.array(z.uuidv7('Rol inválido (UUID v7)')).min(1, 'Debes seleccionar al menos un rol para el usuario'),
   permissions: z.array(z.string()).default([])
 });
 
@@ -120,7 +141,7 @@ export const updateUserSchema = z.object({
   password: strongPasswordSchema.optional().or(z.literal('')),
   mustChangePassword: z.boolean().optional(),
   role: z.enum(['admin', 'user'], { message: 'El rol debe ser Administrador u Operador' }).optional(),
-  roleIds: z.array(z.string()).min(1, 'Debes seleccionar al menos un rol para el usuario').optional(),
+  roleIds: z.array(z.uuidv7('Rol inválido (UUID v7)')).min(1, 'Debes seleccionar al menos un rol para el usuario').optional(),
   permissions: z.array(z.string()).default([])
 });
 

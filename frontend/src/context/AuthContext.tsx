@@ -1,23 +1,11 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useNavigate } from 'react-router';
 import type { UserPayload } from '../types/index.js';
 import type { LoginFormData } from '../validators/schemas.js';
 import { api, ApiError } from '../services/api.js';
+import { clearClientSessionData } from '../utils/sessionCleanup.js';
+import { AuthContext } from './useAuth.js';
 
-interface AuthContextType {
-  user: UserPayload | null;
-  authLoading: boolean;
-  isAuthenticated: boolean;
-  isAdmin: boolean;
-  hasPermission: (permission: string) => boolean;
-  login: (data: LoginFormData) => Promise<void>;
-  logout: () => Promise<void>;
-  refreshUser: () => Promise<void>;
-  changePassword: (data: { newPassword: string; confirmPassword: string }) => Promise<void>;
-  permissionNotice: string | null;
-  dismissPermissionNotice: () => void;
-}
-
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const AUTH_CHANNEL_NAME = 'celiciosa_auth';
 
 function getPermissionSignature(u: UserPayload | null): string {
@@ -28,6 +16,7 @@ function getPermissionSignature(u: UserPayload | null): string {
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const navigate = useNavigate();
   // El usuario y sus permisos viven únicamente en memoria (nunca en localStorage)
   const [user, setUser] = useState<UserPayload | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
@@ -47,17 +36,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const syncUserFromServer = useCallback(async (notifyOnChange: boolean) => {
     try {
       const updatedUser = await api.auth.me();
-      const prevSig = getPermissionSignature(userRef.current);
+      const prevUser = userRef.current;
+      const switchedAccount = Boolean(prevUser && prevUser.id !== updatedUser.id);
+      const prevSig = getPermissionSignature(prevUser);
       const nextSig = getPermissionSignature(updatedUser);
 
-      if (prevSig !== nextSig || JSON.stringify(userRef.current) !== JSON.stringify(updatedUser)) {
+      if (switchedAccount) {
+        await clearClientSessionData();
+      }
+
+      if (prevSig !== nextSig || JSON.stringify(prevUser) !== JSON.stringify(updatedUser)) {
         setUser(updatedUser);
-        if (notifyOnChange && prevSig && prevSig !== nextSig) {
+        if (notifyOnChange && !switchedAccount && prevSig && prevSig !== nextSig) {
           setPermissionNotice('Tus roles o permisos de acceso fueron actualizados por el Administrador.');
         }
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
+        await clearClientSessionData();
         setUser(null);
         setPermissionNotice(null);
       } else {
@@ -101,6 +97,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Sincronización entre pestañas con BroadcastChannel (sin usar localStorage) y cierre por 401
   useEffect(() => {
     const handleUnauthorized = () => {
+      void clearClientSessionData();
       setUser(null);
       setPermissionNotice(null);
     };
@@ -111,8 +108,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       authChannelRef.current = channel;
       channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
         if (event.data?.type === 'logout') {
+          void clearClientSessionData();
           setUser(null);
           setPermissionNotice(null);
+          navigate('/', { replace: true });
         } else if (event.data?.type === 'changed') {
           void syncUserFromServer(false);
         }
@@ -128,7 +127,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
     };
-  }, [syncUserFromServer]);
+  }, [syncUserFromServer, navigate]);
 
   // Auto-dismiss de la notificación tras 6 segundos
   useEffect(() => {
@@ -174,6 +173,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (data: LoginFormData) => {
     const result = await api.auth.login(data);
+    await clearClientSessionData();
     setUser(result.user);
     setPermissionNotice(null);
     authChannelRef.current?.postMessage({ type: 'changed' });
@@ -185,8 +185,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // limpiar estado en memoria aunque falle la red
     }
+    await clearClientSessionData();
     setUser(null);
     setPermissionNotice(null);
+    navigate('/', { replace: true });
     authChannelRef.current?.postMessage({ type: 'logout' });
   };
 
@@ -227,12 +229,4 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       {children}
     </AuthContext.Provider>
   );
-};
-
-export const useAuth = (): AuthContextType => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth debe ser utilizado dentro de un AuthProvider');
-  }
-  return context;
 };

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import type { UserDetail, RoleDTO, CreateUserFormData, UpdateUserFormData, CreateRoleFormData, UpdateRoleFormData } from '../types/index.js';
 import { APP_PERMISSIONS } from '../types/index.js';
 import { api } from '../services/api.js';
-import { useAuth } from '../context/AuthContext.js';
+import { useAuth } from '../context/useAuth.js';
 import { UserModal } from './UserModal.js';
 import { RoleModal } from './RoleModal.js';
 import { ConfirmModal } from './ConfirmModal.js';
@@ -62,15 +62,35 @@ export const AdminUsersView: React.FC = () => {
       ]);
       setUsers(usersData);
       setRoles(rolesData);
-    } catch (err: any) {
-      setError(err.message || 'Error al cargar los datos de administración');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Error al cargar los datos de administración');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
+    let cancelled = false;
+    Promise.all([api.users.getAll(), api.roles.getAll()])
+      .then(([usersData, rolesData]) => {
+        if (cancelled) return;
+        setUsers(usersData);
+        setRoles(rolesData);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : 'Error al cargar los datos de administración');
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleOpenNewUser = () => {
@@ -262,14 +282,20 @@ export const AdminUsersView: React.FC = () => {
                   type="search"
                   aria-label="Buscar usuario por nombre, username, correo o rol"
                   value={search}
-                  onChange={e => setSearch(e.target.value)}
+                  onChange={e => {
+                    setSearch(e.target.value);
+                    setUserPage(1);
+                  }}
                   placeholder="Buscar por nombre, @usuario, correo o rol…"
                 />
                 {search && (
                   <button
                     type="button"
                     className="password-toggle-btn"
-                    onClick={() => setSearch('')}
+                    onClick={() => {
+                      setSearch('');
+                      setUserPage(1);
+                    }}
                     aria-label="Limpiar búsqueda"
                   >
                     <IconClose size={14} />

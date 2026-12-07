@@ -1,5 +1,5 @@
 import React, { useState, useId } from 'react';
-import { useAuth } from '../context/AuthContext.js';
+import { useAuth } from '../context/useAuth.js';
 import { loginSchema } from '../validators/schemas.js';
 import { IconAlert, IconEye, IconEyeOff } from './Icons.js';
 import { PastryLoading } from './PastryLoading.js';
@@ -37,8 +37,8 @@ export const LoginView: React.FC = () => {
     try {
       setLoading(true);
       await login(result.data);
-    } catch (err: any) {
-      setGeneralError(err.message || 'Error al iniciar sesión');
+    } catch (err: unknown) {
+      setGeneralError(err instanceof Error ? err.message : 'Error al iniciar sesión');
     } finally {
       setLoading(false);
     }

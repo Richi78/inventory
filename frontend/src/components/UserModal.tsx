@@ -86,8 +86,8 @@ export const UserModal: React.FC<UserModalProps> = ({ user, roles, onClose, onSa
       setIsResetConfirmOpen(false);
       setSuccessMessage(`Contraseña restablecida a '@${user.username}'. El usuario deberá cambiarla al iniciar sesión.`);
       if (onRefresh) await onRefresh();
-    } catch (err: any) {
-      setGeneralError(err.message || 'Error al reiniciar contraseña');
+    } catch (err: unknown) {
+      setGeneralError(err instanceof Error ? err.message : 'Error al reiniciar contraseña');
     } finally {
       setResetting(false);
     }
@@ -139,8 +139,8 @@ export const UserModal: React.FC<UserModalProps> = ({ user, roles, onClose, onSa
           permissions: validation.data.permissions
         });
         onClose();
-      } catch (err: any) {
-        setGeneralError(err.message || 'Error al actualizar el usuario');
+      } catch (err: unknown) {
+        setGeneralError(err instanceof Error ? err.message : 'Error al actualizar el usuario');
       } finally {
         setSaving(false);
       }
@@ -162,8 +162,8 @@ export const UserModal: React.FC<UserModalProps> = ({ user, roles, onClose, onSa
         setSaving(true);
         await onSave(validation.data as CreateUserFormData);
         onClose();
-      } catch (err: any) {
-        setGeneralError(err.message || 'Error al crear el usuario');
+      } catch (err: unknown) {
+        setGeneralError(err instanceof Error ? err.message : 'Error al crear el usuario');
       } finally {
         setSaving(false);
       }

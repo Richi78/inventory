@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { productsService } from '../services/products.service.js';
+import { handleControllerError } from '../utils/AppError.js';
 
 function getParamId(req: Request): string {
   const { id } = req.params;
@@ -46,8 +47,8 @@ export class ProductsController {
         message: 'Producto creado correctamente',
         data: created
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al crear producto' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al crear producto');
     }
   }
 
@@ -66,8 +67,8 @@ export class ProductsController {
         message: 'Producto actualizado correctamente',
         data: updated
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al actualizar producto' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al actualizar producto');
     }
   }
 
@@ -85,8 +86,8 @@ export class ProductsController {
         success: true,
         message: `Producto '${id}' eliminado correctamente`
       });
-    } catch (error) {
-      next(error);
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al eliminar producto');
     }
   }
 
@@ -100,8 +101,8 @@ export class ProductsController {
         success: true,
         data: result
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error en el cálculo de insumos' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error en el cálculo de insumos');
     }
   }
 
@@ -112,14 +113,17 @@ export class ProductsController {
         createdById: req.user?.id,
         createdByName: req.user?.name
       };
-      const order = await productsService.createOrder(payload);
+      const canDispatch =
+        req.user?.role === 'admin' ||
+        Boolean(req.user?.permissions?.includes('dispatch:create'));
+      const order = await productsService.createOrder(payload, { canDispatch });
       res.status(201).json({
         success: true,
-        message: 'Orden de producción registrada y stock descontado con éxito',
+        message: 'Orden de producción registrada y stock actualizado con éxito',
         data: order
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al registrar orden' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al registrar orden');
     }
   }
 
@@ -201,7 +205,10 @@ export class ProductsController {
   public async undoOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = getParamId(req);
-      const undone = await productsService.undoOrder(id);
+      const canUndoDispatch =
+        req.user?.role === 'admin' ||
+        Boolean(req.user?.permissions?.includes('dispatch:undo'));
+      const undone = await productsService.undoOrder(id, { canUndoDispatch });
 
       if (!undone) {
         res.status(404).json({ success: false, error: `Orden '${id}' no encontrada` });
@@ -212,8 +219,149 @@ export class ProductsController {
         success: true,
         message: `Orden '${id}' anulada y stock devuelto al inventario exitosamente`
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al anular orden' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al anular orden');
+    }
+  }
+
+  // --- DESPACHOS ---
+
+  public async calculateDispatchNeeds(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { items } = req.body;
+      const result = await productsService.calculateDispatchNeeds(items);
+      res.json({
+        success: true,
+        data: result
+      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error en el cálculo de despacho');
+    }
+  }
+
+  public async createDispatch(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const payload = {
+        ...req.body,
+        createdById: req.user?.id,
+        createdByName: req.user?.name
+      };
+      const dispatch = await productsService.createDispatch(payload);
+      res.status(201).json({
+        success: true,
+        message: 'Despacho registrado y stock actualizado con éxito',
+        data: dispatch
+      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al registrar despacho');
+    }
+  }
+
+  public async getDailyDispatches(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const page = req.query.page ? Math.max(1, parseInt(String(req.query.page), 10) || 1) : 1;
+      const limit = req.query.limit ? Math.min(50, Math.max(1, parseInt(String(req.query.limit), 10) || 5)) : 5;
+      const date = req.query.date ? String(req.query.date).trim() : undefined;
+      const fromDate = req.query.fromDate ? String(req.query.fromDate).trim() : undefined;
+      const toDate = req.query.toDate ? String(req.query.toDate).trim() : undefined;
+
+      const result = await productsService.getDailyDispatchesSummary({
+        page,
+        limit,
+        date,
+        fromDate,
+        toDate
+      });
+
+      res.json({
+        success: true,
+        data: result
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async undoDispatch(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = getParamId(req);
+      const undone = await productsService.undoDispatch(id);
+
+      if (!undone) {
+        res.status(404).json({ success: false, error: `Despacho '${id}' no encontrado` });
+        return;
+      }
+
+      res.json({
+        success: true,
+        message: `Despacho '${id}' anulado y stock devuelto exitosamente`
+      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al anular despacho');
+    }
+  }
+
+  public async getDispatchReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const fromDate = req.query.fromDate ? String(req.query.fromDate).trim() : undefined;
+      const toDate = req.query.toDate ? String(req.query.toDate).trim() : undefined;
+
+      const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+      if (fromDate && !datePattern.test(fromDate)) {
+        res.status(400).json({ success: false, error: 'fromDate debe tener formato YYYY-MM-DD' });
+        return;
+      }
+      if (toDate && !datePattern.test(toDate)) {
+        res.status(400).json({ success: false, error: 'toDate debe tener formato YYYY-MM-DD' });
+        return;
+      }
+      if (fromDate && toDate && fromDate > toDate) {
+        res.status(400).json({ success: false, error: 'fromDate no puede ser mayor que toDate' });
+        return;
+      }
+
+      const report = await productsService.getDispatchReport({ fromDate, toDate });
+      res.json({
+        success: true,
+        data: report
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // --- STOCK ALMACENADO ---
+
+  public async getAllStoredStock(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const list = await productsService.getAllStoredStock();
+      res.json({
+        success: true,
+        count: list.length,
+        data: list
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async adjustStoredStock(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = getParamId(req);
+      const updated = await productsService.adjustStoredStock(id, req.body);
+
+      if (!updated) {
+        res.status(404).json({ success: false, error: `Registro de stock almacenado '${id}' no encontrado` });
+        return;
+      }
+
+      res.json({
+        success: true,
+        message: 'Stock almacenado actualizado correctamente',
+        data: updated
+      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al ajustar stock almacenado');
     }
   }
 }

@@ -1,5 +1,5 @@
 import React, { useState, useId } from 'react';
-import { useAuth } from '../context/AuthContext.js';
+import { useAuth } from '../context/useAuth.js';
 import { changePasswordSchema } from '../validators/schemas.js';
 import { IconAlert, IconCheck, IconEye, IconEyeOff, IconKey, IconLogout } from './Icons.js';
 import { PastryLoading } from './PastryLoading.js';
@@ -49,8 +49,8 @@ export const ChangePasswordView: React.FC = () => {
     try {
       setSaving(true);
       await changePassword({ newPassword, confirmPassword });
-    } catch (err: any) {
-      setGeneralError(err.message || 'Error al actualizar contraseña');
+    } catch (err: unknown) {
+      setGeneralError(err instanceof Error ? err.message : 'Error al actualizar contraseña');
     } finally {
       setSaving(false);
     }

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useId, useCallback } from 'react';
-import { useAuth } from '../context/AuthContext.js';
+import { Link, NavLink } from 'react-router';
+import { useAuth } from '../context/useAuth.js';
 import {
   IconInventory,
   IconRecipes,
@@ -9,14 +10,13 @@ import {
   IconLogout,
   IconSun,
   IconMoon,
-  IconMenu
+  IconMenu,
+  IconDispatch,
+  IconStoredStock
 } from './Icons.js';
 
-export type ActiveTab = 'inv' | 'prod' | 'ord' | 'rep' | 'admin';
-
 interface NavbarProps {
-  activeTab: ActiveTab;
-  onSelectTab: (tab: ActiveTab) => void;
+  homePath: string;
 }
 
 function getInitials(name: string): string {
@@ -35,7 +35,7 @@ function getEffectiveScheme(): 'light' | 'dark' {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
+export const Navbar: React.FC<NavbarProps> = ({ homePath }) => {
   const { user, isAdmin, hasPermission, logout } = useAuth();
   const [renderedScheme, setRenderedScheme] = useState<'light' | 'dark'>(() => getEffectiveScheme());
   const [isWide, setIsWide] = useState(true);
@@ -44,7 +44,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
   const navMenuId = useId();
   const headerRef = useRef<HTMLElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
-  const navMenuRef = useRef<HTMLDivElement>(null);
+  const navMenuRef = useRef<HTMLUListElement>(null);
   const failedAtWidthRef = useRef<number>(0);
 
   const permissionsKey = (user?.permissions ?? []).join(',');
@@ -133,8 +133,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
     return () => observer.disconnect();
   }, [measureLayout]);
 
-  const handleSelectNavTab = (tab: ActiveTab) => {
-    onSelectTab(tab);
+  const handleCloseNavMenu = () => {
     if (!isWide) {
       if (supportsPopover && typeof navMenuRef.current?.hidePopover === 'function') {
         try {
@@ -152,8 +151,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const syncScheme = () => setRenderedScheme(getEffectiveScheme());
 
-    mq.addEventListener('change', syncScheme);
-    window.addEventListener('storage', (e) => {
+    const handleStorage = (e: StorageEvent) => {
       if (e.key === 'color-scheme') {
         const meta = document.querySelector('meta[name="color-scheme"]');
         if (meta) {
@@ -161,9 +159,15 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
         }
         syncScheme();
       }
-    });
+    };
 
-    return () => mq.removeEventListener('change', syncScheme);
+    mq.addEventListener('change', syncScheme);
+    window.addEventListener('storage', handleStorage);
+
+    return () => {
+      mq.removeEventListener('change', syncScheme);
+      window.removeEventListener('storage', handleStorage);
+    };
   }, []);
 
   // Two-state theme toggle per dark-mode-toggle guide:
@@ -195,7 +199,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
       className={`navbar site-header${isWide ? ' is-wide' : ''}`}
     >
       <div ref={innerRef} className="navbar-inner">
-        <div className="brand-lockup">
+        <Link to={homePath} className="brand-lockup" onClick={handleCloseNavMenu}>
           <div className="brand-emblem" aria-hidden="true">
             🧁
           </div>
@@ -203,7 +207,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
             <div className="brand-title">Celiciosa</div>
             <div className="brand-subtitle">Gestión del Taller</div>
           </div>
-        </div>
+        </Link>
 
         {user && (
           <nav className="site-nav" aria-label="Navegación principal">
@@ -220,71 +224,102 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, onSelectTab }) => {
               <span>Menú</span>
             </button>
 
-            <div
+            <ul
               ref={navMenuRef}
               id={navMenuId}
               className={`nav-pills${!isWide && !supportsPopover && fallbackOpen ? ' is-open-fallback' : ''}`}
             >
               {hasPermission('inventory:view') && (
-                <button
-                  type="button"
-                  className="nav-tab"
-                  aria-current={activeTab === 'inv' ? 'page' : undefined}
-                  onClick={() => handleSelectNavTab('inv')}
-                >
-                  <IconInventory size={16} />
-                  <span>Inventario</span>
-                </button>
+                <li>
+                  <NavLink
+                    to="/inventario"
+                    className="nav-tab"
+                    onClick={handleCloseNavMenu}
+                  >
+                    <IconInventory size={16} />
+                    <span>Inventario</span>
+                  </NavLink>
+                </li>
+              )}
+
+              {hasPermission('inventory:view') && (
+                <li>
+                  <NavLink
+                    to="/stock-almacenado"
+                    className="nav-tab"
+                    onClick={handleCloseNavMenu}
+                  >
+                    <IconStoredStock size={16} />
+                    <span>Stock Almacenado</span>
+                  </NavLink>
+                </li>
               )}
 
               {hasPermission('products:view') && (
-                <button
-                  type="button"
-                  className="nav-tab"
-                  aria-current={activeTab === 'prod' ? 'page' : undefined}
-                  onClick={() => handleSelectNavTab('prod')}
-                >
-                  <IconRecipes size={16} />
-                  <span>Recetas</span>
-                </button>
+                <li>
+                  <NavLink
+                    to="/productos"
+                    className="nav-tab"
+                    onClick={handleCloseNavMenu}
+                  >
+                    <IconRecipes size={16} />
+                    <span>Recetas</span>
+                  </NavLink>
+                </li>
               )}
 
               {hasPermission('orders:view') && (
-                <button
-                  type="button"
-                  className="nav-tab"
-                  aria-current={activeTab === 'ord' ? 'page' : undefined}
-                  onClick={() => handleSelectNavTab('ord')}
-                >
-                  <IconOrders size={16} />
-                  <span>Orden del día</span>
-                </button>
+                <li>
+                  <NavLink
+                    to="/orden-del-dia"
+                    className="nav-tab"
+                    onClick={handleCloseNavMenu}
+                  >
+                    <IconOrders size={16} />
+                    <span>Orden del día</span>
+                  </NavLink>
+                </li>
+              )}
+
+              {hasPermission('dispatch:view') && (
+                <li>
+                  <NavLink
+                    to="/despachos"
+                    className="nav-tab"
+                    onClick={handleCloseNavMenu}
+                  >
+                    <IconDispatch size={16} />
+                    <span>Despachos</span>
+                  </NavLink>
+                </li>
               )}
 
               {hasPermission('production:view') && (
-                <button
-                  type="button"
-                  className="nav-tab"
-                  aria-current={activeTab === 'rep' ? 'page' : undefined}
-                  onClick={() => handleSelectNavTab('rep')}
-                >
-                  <IconReport size={16} />
-                  <span>Producción</span>
-                </button>
+                <li>
+                  <NavLink
+                    to="/produccion"
+                    className="nav-tab"
+                    onClick={handleCloseNavMenu}
+                  >
+                    <IconReport size={16} />
+                    <span>Producción</span>
+                  </NavLink>
+                </li>
               )}
 
               {isAdmin && (
-                <button
-                  type="button"
-                  className="nav-tab"
-                  aria-current={activeTab === 'admin' ? 'page' : undefined}
-                  onClick={() => handleSelectNavTab('admin')}
-                >
-                  <IconAdmin size={16} />
-                  <span>Panel de Control</span>
-                </button>
+                <li>
+                  <NavLink
+                    to="/admin"
+                    className="nav-tab"
+                    onClick={handleCloseNavMenu}
+                  >
+                    <IconAdmin size={16} />
+                    <span>Panel de Control</span>
+                  </NavLink>
+                </li>
               )}
-            </div>
+            </ul>
           </nav>
         )}
 

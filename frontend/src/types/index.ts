@@ -9,6 +9,9 @@ export const APP_PERMISSIONS = [
   { id: 'orders:view', label: 'Ver orden del día y cálculo de necesidades', module: 'Orden del día' },
   { id: 'orders:create', label: 'Registrar producción y descontar stock', module: 'Orden del día' },
   { id: 'orders:undo', label: 'Anular órdenes y devolver insumos al inventario', module: 'Orden del día' },
+  { id: 'dispatch:view', label: 'Ver historial de despachos y cálculo de stock almacenado', module: 'Despachos' },
+  { id: 'dispatch:create', label: 'Registrar despachos y descontar stock almacenado e insumos', module: 'Despachos' },
+  { id: 'dispatch:undo', label: 'Anular despachos y devolver stock almacenado e insumos', module: 'Despachos' },
   { id: 'production:view', label: 'Ver resumen de producción y merma entre fechas', module: 'Producción' },
   { id: 'admin:access', label: 'Acceso al panel de administración de usuarios', module: 'Administración' }
 ] as const;
@@ -129,18 +132,46 @@ export interface StockAdjustmentPayload {
   reason?: string;
 }
 
-// PRODUCTOS / RECETAS
+// PRODUCTOS / RECETAS Y STOCK ALMACENADO
+export type ProductType = 'base' | 'dispatch';
+export type IngredientSource = 'item' | 'stored_stock';
+
+export interface StoredStockItem {
+  id: string;
+  productId: string;
+  productName: string;
+  productType: ProductType;
+  sellableDirectly: boolean;
+  quantity: number;
+  unit: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface StoredStockAdjustmentPayload {
+  type: 'in' | 'out' | 'set';
+  amount: number;
+  reason?: string;
+}
+
 export interface ProductIngredientDetail {
   id: string;
-  itemId: string;
+  source: IngredientSource;
+  itemId?: string | null;
+  storedStockId?: string | null;
   itemName: string;
   itemUnit: string;
+  itemCategory?: string;
   quantity: number;
 }
 
 export interface ProductDetail {
   id: string;
   name: string;
+  type: ProductType;
+  sellableDirectly: boolean;
+  storedStockId?: string | null;
+  storedStock?: number;
   yieldQuantity: number;
   yieldUnit: string;
   ingredients: ProductIngredientDetail[];
@@ -150,16 +181,24 @@ export interface ProductDetail {
 
 export interface ProductFormData {
   name: string;
+  type: ProductType;
+  sellableDirectly: boolean;
   yieldQuantity: number;
   yieldUnit: string;
-  ingredients: Array<{ itemId: string; quantity: number }>;
+  ingredients: Array<{
+    itemId?: string;
+    storedStockId?: string;
+    quantity: number;
+  }>;
 }
 
 // ORDEN DEL DÍA / PRODUCCIÓN
 export interface InventoryRequirement {
+  source: IngredientSource;
   itemId: string;
   itemName: string;
   itemUnit: string;
+  itemCategory?: string;
   needed: number;
   available: number;
   remaining: number;
@@ -172,26 +211,6 @@ export interface OrderCalculationResult {
   hasShortage: boolean;
   shortageCount: number;
 }
-
-export const BAKE_OUTCOME_OPTIONS = [
-  'Horneado correcto',
-  'Se quemó',
-  'Salió crudo / mal cocido',
-  'Se echó a perder',
-  'Se cayó o rompió',
-  'Defecto de masa o textura',
-  'Prueba de receta'
-] as const;
-
-export const KITCHEN_TAG_OPTIONS = [
-  'Exceso de temperatura',
-  'Horno descalibrado',
-  'Error de pesaje',
-  'Ingrediente vencido',
-  'Desmolde difícil',
-  'Falla eléctrica',
-  'Aprobado calidad'
-] as const;
 
 export interface ProductionOrderDetail {
   id: string;
@@ -209,6 +228,8 @@ export interface ProductionOrderDetail {
     recipesCount: number;
     yieldTotal: number;
     usableYield: number;
+    storedQuantity: number;
+    dispatchedQuantity: number;
     yieldUnit: string;
   }>;
   consumptions: Array<{
@@ -225,7 +246,12 @@ export interface ProductionOrderFormData {
   outcome?: string;
   tags?: string[];
   force: boolean;
-  items: Array<{ productId: string; recipesCount: number; usableYield?: number }>;
+  items: Array<{
+    productId: string;
+    recipesCount: number;
+    usableYield?: number;
+    dispatchNowQuantity?: number;
+  }>;
 }
 
 export interface DailyOrderSummary {
@@ -270,6 +296,10 @@ export interface ProductionReportProductRow {
   totalRecipes: number;
   totalExpectedYield: number;
   totalUsableYield: number;
+  directDispatched: number;
+  assemblyConsumed: number;
+  totalDispatched: number;
+  currentStoredStock: number | null;
   totalLoss: number;
   totalExtra: number;
   efficiencyPct: number;
@@ -322,4 +352,109 @@ export interface ProductionReportResult {
   };
   products: ProductionReportProductRow[];
   batches: ProductionReportBatch[];
+}
+
+// DESPACHOS / PEDIDOS
+export interface DispatchOrderFormData {
+  date: string;
+  reference?: string;
+  notes?: string;
+  force: boolean;
+  items: Array<{ productId: string; quantity: number }>;
+}
+
+export interface DispatchOrderDetail {
+  id: string;
+  date: string;
+  reference?: string;
+  notes?: string;
+  sourceProductionOrderId?: string;
+  createdById?: string;
+  createdByName?: string;
+  createdByUsername?: string;
+  createdAt: string;
+  items: Array<{
+    productId: string;
+    productName: string;
+    quantity: number;
+    unit: string;
+  }>;
+  consumptions: Array<{
+    source: IngredientSource;
+    itemId: string;
+    itemName: string;
+    itemUnit: string;
+    itemCategory?: string;
+    quantity: number;
+  }>;
+}
+
+export interface DailyDispatchSummary {
+  date: string;
+  dispatchesCount: number;
+  productsSummary: Array<{
+    productId: string;
+    productName: string;
+    totalQuantity: number;
+    unit: string;
+  }>;
+  consumptionsSummary: Array<{
+    source: IngredientSource;
+    itemId: string;
+    itemName: string;
+    itemUnit: string;
+    itemCategory?: string;
+    totalConsumed: number;
+  }>;
+  dispatches: DispatchOrderDetail[];
+}
+
+export interface PaginatedDailyDispatchesResult {
+  days: DailyDispatchSummary[];
+  pagination: {
+    page: number;
+    limit: number;
+    totalDays: number;
+    totalPages: number;
+    totalDispatches: number;
+  };
+}
+
+export interface DispatchReportProductRow {
+  productId: string;
+  productName: string;
+  productType: ProductType;
+  dispatchesCount: number;
+  totalQuantity: number;
+  unit: string;
+}
+
+export interface DispatchReportUnitTotal {
+  unit: string;
+  totalQuantity: number;
+}
+
+export interface DispatchReportConsumptionRow {
+  source: IngredientSource;
+  itemId: string;
+  itemName: string;
+  itemUnit: string;
+  itemCategory?: string;
+  totalConsumed: number;
+}
+
+export interface DispatchReportResult {
+  range: {
+    fromDate?: string;
+    toDate?: string;
+  };
+  totals: {
+    daysCount: number;
+    dispatchesCount: number;
+    distinctProductsCount: number;
+    unitTotals: DispatchReportUnitTotal[];
+  };
+  products: DispatchReportProductRow[];
+  consumptions: DispatchReportConsumptionRow[];
+  dispatches: DispatchOrderDetail[];
 }

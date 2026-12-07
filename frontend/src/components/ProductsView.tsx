@@ -1,24 +1,49 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import type { ProductDetail, InventoryItem, ProductFormData } from '../types/index.js';
-import { useAuth } from '../context/AuthContext.js';
-import { api } from '../services/api.js';
+import { Link, useSearchParams } from 'react-router';
+import type { ProductDetail, InventoryItem, ProductFormData, StoredStockItem } from '../types/index.js';
+import { useAuth } from '../context/useAuth.js';
+import { useInventoryStore } from '../stores/inventoryStore.js';
+import { useStoredStockStore } from '../stores/storedStockStore.js';
+import { useProductsStore } from '../stores/productsStore.js';
 import { ProductModal } from './ProductModal.js';
 import { ConfirmModal } from './ConfirmModal.js';
 import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
-import { IconPlus, IconEdit, IconTrash, IconSearch, IconAlert, IconRecipes, IconClose } from './Icons.js';
+import {
+  IconPlus,
+  IconEdit,
+  IconTrash,
+  IconSearch,
+  IconAlert,
+  IconRecipes,
+  IconClose,
+  IconChevronRight,
+  IconStoredStock,
+  IconDispatch
+} from './Icons.js';
 
-interface ProductsViewProps {
-  inventoryItems: InventoryItem[];
-}
-
-export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) => {
+export const ProductsView: React.FC = () => {
   const { hasPermission } = useAuth();
   const canManage = hasPermission('products:manage');
-  const [products, setProducts] = useState<ProductDetail[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
+  const canViewStoredStock =
+    hasPermission('inventory:view') || hasPermission('products:view') || canManage;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const query = searchParams.get('q') ?? '';
+
+  const inventoryItems = useInventoryStore(state => state.items);
+  const storedStockItems = useStoredStockStore(state => state.items);
+  const storedStockLoaded = useStoredStockStore(state => state.loaded);
+  const fetchStoredStock = useStoredStockStore(state => state.fetchStoredStock);
+  const products = useProductsStore(state => state.products);
+  const loading = useProductsStore(state => state.loading);
+  const loaded = useProductsStore(state => state.loaded);
+  const error = useProductsStore(state => state.error);
+  const fetchProducts = useProductsStore(state => state.fetchProducts);
+  const createProduct = useProductsStore(state => state.createProduct);
+  const updateProduct = useProductsStore(state => state.updateProduct);
+  const deleteProduct = useProductsStore(state => state.deleteProduct);
+
+  const [typeFilter, setTypeFilter] = useState<'all' | 'base' | 'dispatch'>('all');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(9);
 
@@ -26,32 +51,57 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
   const [editingProduct, setEditingProduct] = useState<ProductDetail | null>(null);
   const [productToDelete, setProductToDelete] = useState<ProductDetail | null>(null);
 
-  const fetchProducts = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await api.products.getAll();
-      setProducts(data);
-    } catch (err: any) {
-      setError(err.message || 'Error al cargar productos');
-    } finally {
-      setLoading(false);
-    }
+  const setQuery = (nextQuery: string) => {
+    setPage(1);
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev);
+        if (nextQuery) {
+          next.set('q', nextQuery);
+        } else {
+          next.delete('q');
+        }
+        return next;
+      },
+      { replace: true }
+    );
   };
 
   useEffect(() => {
-    fetchProducts();
-  }, []);
+    void fetchProducts();
+    if (canViewStoredStock && !storedStockLoaded) {
+      void fetchStoredStock();
+    }
+  }, [fetchProducts, canViewStoredStock, storedStockLoaded, fetchStoredStock]);
+
+  const inventoryMap = useMemo(() => {
+    const map = new Map<string, InventoryItem>();
+    for (const item of inventoryItems) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [inventoryItems]);
+
+  const storedStockMap = useMemo(() => {
+    const map = new Map<string, StoredStockItem>();
+    for (const item of storedStockItems) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [storedStockItems]);
 
   const filteredProducts = useMemo(() => {
     const q = query.toLowerCase().trim();
-    if (!q) return products;
-    return products.filter(
-      p =>
+    return products.filter(p => {
+      const matchesType = typeFilter === 'all' ? true : p.type === typeFilter;
+      if (!matchesType) return false;
+      if (!q) return true;
+      return (
         p.name.toLowerCase().includes(q) ||
         p.ingredients.some(ing => ing.itemName.toLowerCase().includes(q))
-    );
-  }, [products, query]);
+      );
+    });
+  }, [products, query, typeFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -74,18 +124,24 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
 
   const confirmDeleteProduct = async () => {
     if (!productToDelete) return;
-    await api.products.delete(productToDelete.id);
-    fetchProducts();
+    await deleteProduct(productToDelete.id);
+    if (canViewStoredStock) {
+      void fetchStoredStock({ force: true });
+    }
   };
 
   const handleSaveProduct = async (data: ProductFormData) => {
     if (editingProduct) {
-      await api.products.update(editingProduct.id, data);
+      await updateProduct(editingProduct.id, data);
     } else {
-      await api.products.create(data);
+      await createProduct(data);
     }
-    fetchProducts();
+    if (canViewStoredStock) {
+      void fetchStoredStock({ force: true });
+    }
   };
+
+  const currentSearch = searchParams.toString();
 
   return (
     <div>
@@ -93,7 +149,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
         <div>
           <h1>Productos y Recetas</h1>
           <p className="page-header-subtitle">
-            {products.length} receta(s) configuradas con sus fórmulas de insumos y rendimientos.
+            {products.length} receta(s) configuradas. Selecciona una receta para ver su fórmula completa.
           </p>
         </div>
 
@@ -130,6 +186,41 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
                 </button>
               )}
             </div>
+
+            <span className="sp" />
+
+            <div className="daily-filters" role="group" aria-label="Filtrar por tipo de receta">
+              <button
+                type="button"
+                className={`tag-toggle ${typeFilter === 'all' ? 'active' : ''}`}
+                onClick={() => {
+                  setTypeFilter('all');
+                  setPage(1);
+                }}
+              >
+                Todas ({products.length})
+              </button>
+              <button
+                type="button"
+                className={`tag-toggle ${typeFilter === 'base' ? 'active' : ''}`}
+                onClick={() => {
+                  setTypeFilter('base');
+                  setPage(1);
+                }}
+              >
+                Recetas Base ({products.filter(p => p.type === 'base').length})
+              </button>
+              <button
+                type="button"
+                className={`tag-toggle ${typeFilter === 'dispatch' ? 'active' : ''}`}
+                onClick={() => {
+                  setTypeFilter('dispatch');
+                  setPage(1);
+                }}
+              >
+                Despacho ({products.filter(p => p.type === 'dispatch').length})
+              </button>
+            </div>
           </div>
         </search>
       )}
@@ -141,7 +232,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
         </div>
       )}
 
-      {loading ? (
+      {loading && !loaded ? (
         <PastryLoading
           message="Cargando catálogo de recetas..."
           subtitle="Preparando fórmulas, ingredientes y rendimientos"
@@ -169,80 +260,111 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
       ) : (
         <>
           <div className="recipes-grid">
-            {paginatedProducts.map(p => (
-            <article key={p.id} className="card">
-              <header style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem' }}>
-                <div>
-                  <h3 style={{ margin: '0 0 0.3rem', fontSize: '1.05rem' }}>{p.name}</h3>
-                  <span className="b a" style={{ fontSize: '0.75rem' }}>
-                    Rinde: {p.yieldQuantity.toLocaleString('es-BO')} {p.yieldUnit}
-                  </span>
-                </div>
+            {paginatedProducts.map(p => {
+              let missingIngredients = 0;
+              if (inventoryMap.size > 0 || storedStockMap.size > 0) {
+                for (const ing of p.ingredients) {
+                  const availableQty =
+                    ing.source === 'stored_stock' && ing.storedStockId
+                      ? storedStockMap.get(ing.storedStockId)?.quantity
+                      : ing.itemId
+                        ? inventoryMap.get(ing.itemId)?.quantity
+                        : undefined;
+                  if (availableQty !== undefined && availableQty < ing.quantity) {
+                    missingIngredients += 1;
+                  }
+                }
+              }
 
-                {canManage && (
-                  <div style={{ display: 'flex', gap: '0.35rem', flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="sec icon-only"
-                      onClick={() => handleOpenEdit(p)}
-                      aria-label={`Editar receta ${p.name}`}
-                      title="Editar receta"
-                    >
-                      <IconEdit />
-                    </button>
-                    <button
-                      type="button"
-                      className="danger icon-only"
-                      onClick={() => setProductToDelete(p)}
-                      aria-label={`Eliminar receta ${p.name}`}
-                      title="Eliminar receta"
-                    >
-                      <IconTrash />
-                    </button>
-                  </div>
-                )}
-              </header>
+              const isDispatch = p.type === 'dispatch';
 
-              <div
-                style={{
-                  borderTop: '1px solid var(--bd)',
-                  paddingTop: '0.65rem',
-                  marginTop: '0.15rem',
-                  flex: 1
-                }}
-              >
-                <div
-                  className="m"
-                  style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem' }}
+              return (
+                <article
+                  key={p.id}
+                  className={`card recipe-card ${isDispatch ? 'recipe-card--dispatch' : 'recipe-card--base'}`}
                 >
-                  Insumos por receta ({p.ingredients.length})
-                </div>
+                  <div className="recipe-card-eyebrow">
+                    <span className={`recipe-type-badge ${isDispatch ? 'is-dispatch' : 'is-base'}`}>
+                      {isDispatch ? <IconDispatch size={13} /> : <IconStoredStock size={13} />}
+                      <span>{isDispatch ? 'Producto de Despacho' : 'Receta Base'}</span>
+                    </span>
 
-                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  {p.ingredients.map(ing => (
-                    <li
-                      key={ing.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        fontSize: '0.875rem',
-                        padding: '0.25rem 0.5rem',
-                        borderRadius: '6px',
-                        background: 'var(--bg-subtle)'
-                      }}
-                    >
-                      <span>{ing.itemName}</span>
-                      <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                        {ing.quantity.toLocaleString('es-BO')}{' '}
-                        <span className="m" style={{ fontWeight: 400 }}>{ing.itemUnit}</span>
+                    {!isDispatch && (
+                      <span className="recipe-subtag">
+                        {p.sellableDirectly ? 'Despacho directo' : 'Base interna'}
                       </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </article>
-          ))}
+                    )}
+                  </div>
+
+                  <header className="recipe-card-header">
+                    <h3 className="recipe-card-title">
+                      <Link
+                        to={`/productos/${p.id}`}
+                        state={{ fromSearch: currentSearch }}
+                        className="card-link"
+                      >
+                        {p.name}
+                      </Link>
+                    </h3>
+
+                    {canManage && (
+                      <div className="recipe-card-actions">
+                        <button
+                          type="button"
+                          className="sec icon-only"
+                          onClick={() => handleOpenEdit(p)}
+                          aria-label={`Editar receta ${p.name}`}
+                          title="Editar receta"
+                        >
+                          <IconEdit />
+                        </button>
+                        <button
+                          type="button"
+                          className="danger icon-only"
+                          onClick={() => setProductToDelete(p)}
+                          aria-label={`Eliminar receta ${p.name}`}
+                          title="Eliminar receta"
+                        >
+                          <IconTrash />
+                        </button>
+                      </div>
+                    )}
+                  </header>
+
+                  <div className="recipe-card-meta">
+                    <span className="b a">
+                      Rinde: {p.yieldQuantity.toLocaleString('es-BO')} {p.yieldUnit}
+                    </span>
+                    {!isDispatch && p.storedStockId && (
+                      <span className="chip recipe-meta-chip">
+                        En stock:{' '}
+                        {(
+                          storedStockMap.get(p.storedStockId)?.quantity ??
+                          p.storedStock ??
+                          0
+                        ).toLocaleString('es-BO')}{' '}
+                        {p.yieldUnit}
+                      </span>
+                    )}
+                    <span className="chip recipe-meta-chip">
+                      {p.ingredients.length}{' '}
+                      {p.ingredients.length === 1 ? 'insumo' : 'insumos'}
+                    </span>
+                    {missingIngredients > 0 && (
+                      <span className="b u">
+                        <span className="status-dot" aria-hidden="true" />
+                        {missingIngredients} sin stock suficiente
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="recipe-card-cta">
+                    <span>{isDispatch ? 'Ver armado y despacho' : 'Ver fórmula base'}</span>
+                    <IconChevronRight size={15} />
+                  </p>
+                </article>
+              );
+            })}
           </div>
 
           {filteredProducts.length > 9 && (
@@ -257,7 +379,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ inventoryItems }) =>
                 setPageSize(nextSize);
                 setPage(1);
               }}
-              pageSizeOptions={[9, 18, 30]}
+              pageSizeOptions={[9, 18, 36]}
             />
           )}
         </>

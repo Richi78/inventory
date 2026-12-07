@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { authController } from '../controllers/auth.controller.js';
 import { authenticateToken, requireRole } from '../middleware/auth.js';
-import { validateBody } from '../middleware/validate.js';
+import { validateBody, validateParams, uuidV7ParamSchema } from '../middleware/validate.js';
 import {
   loginSchema,
   registerSchema,
@@ -22,6 +22,17 @@ const loginLimiter = rateLimit({
   message: {
     success: false,
     error: 'Demasiados intentos de inicio de sesión. Intenta nuevamente en unos minutos.'
+  }
+});
+
+const changePasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 10 : 100,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: 'Demasiados intentos de cambio de contraseña. Intenta nuevamente en unos minutos.'
   }
 });
 
@@ -51,6 +62,7 @@ router.get('/me', authenticateToken, (req, res, next) => authController.me(req, 
 router.post(
   '/change-password',
   authenticateToken,
+  changePasswordLimiter,
   validateBody(changePasswordSchema),
   (req, res, next) => authController.changePassword(req, res, next)
 );
@@ -80,6 +92,7 @@ router.put(
   '/roles/:id',
   authenticateToken,
   requireRole('admin'),
+  validateParams(uuidV7ParamSchema),
   validateBody(updateRoleSchema),
   (req, res, next) => authController.updateRole(req, res, next)
 );
@@ -89,6 +102,7 @@ router.delete(
   '/roles/:id',
   authenticateToken,
   requireRole('admin'),
+  validateParams(uuidV7ParamSchema),
   (req, res, next) => authController.deleteRole(req, res, next)
 );
 
@@ -114,6 +128,7 @@ router.put(
   '/users/:id',
   authenticateToken,
   requireRole('admin'),
+  validateParams(uuidV7ParamSchema),
   validateBody(updateUserSchema),
   (req, res, next) => authController.updateUser(req, res, next)
 );
@@ -123,6 +138,7 @@ router.post(
   '/users/:id/reset-password',
   authenticateToken,
   requireRole('admin'),
+  validateParams(uuidV7ParamSchema),
   (req, res, next) => authController.resetUserPassword(req, res, next)
 );
 
@@ -131,6 +147,7 @@ router.delete(
   '/users/:id',
   authenticateToken,
   requireRole('admin'),
+  validateParams(uuidV7ParamSchema),
   (req, res, next) => authController.deleteUser(req, res, next)
 );
 

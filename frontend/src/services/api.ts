@@ -15,7 +15,13 @@ import type {
   ProductionOrderFormData,
   OrderCalculationResult,
   PaginatedDailyOrdersResult,
-  ProductionReportResult
+  ProductionReportResult,
+  DispatchOrderDetail,
+  DispatchOrderFormData,
+  PaginatedDailyDispatchesResult,
+  DispatchReportResult,
+  StoredStockItem,
+  StoredStockAdjustmentPayload
 } from '../types/index.js';
 import type { LoginFormData, ItemFormData } from '../validators/schemas.js';
 
@@ -39,6 +45,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   };
 
   const response = await fetch(`${API_BASE}${endpoint}`, {
+    cache: 'no-store',
     ...options,
     credentials: 'include',
     headers
@@ -254,6 +261,79 @@ export const api = {
       await request<{ success: boolean }>(`/orders/${id}/undo`, {
         method: 'DELETE'
       });
+    }
+  },
+
+  dispatches: {
+    async calculate(items: Array<{ productId: string; quantity: number }>): Promise<OrderCalculationResult> {
+      const res = await request<{ success: boolean; data: OrderCalculationResult }>('/dispatches/calculate', {
+        method: 'POST',
+        body: JSON.stringify({ items })
+      });
+      return res.data;
+    },
+
+    async create(data: DispatchOrderFormData): Promise<DispatchOrderDetail> {
+      const res = await request<{ success: boolean; data: DispatchOrderDetail }>('/dispatches', {
+        method: 'POST',
+        body: JSON.stringify(data)
+      });
+      return res.data;
+    },
+
+    async getDailySummary(params?: {
+      page?: number;
+      limit?: number;
+      date?: string;
+      fromDate?: string;
+      toDate?: string;
+    }): Promise<PaginatedDailyDispatchesResult> {
+      const qs = new URLSearchParams();
+      if (params?.page) qs.append('page', String(params.page));
+      if (params?.limit) qs.append('limit', String(params.limit));
+      if (params?.date) qs.append('date', params.date);
+      if (params?.fromDate) qs.append('fromDate', params.fromDate);
+      if (params?.toDate) qs.append('toDate', params.toDate);
+      const query = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await request<{ success: boolean; data: PaginatedDailyDispatchesResult }>(
+        `/dispatches/daily${query}`
+      );
+      return res.data;
+    },
+
+    async getReport(params?: { fromDate?: string; toDate?: string }): Promise<DispatchReportResult> {
+      const qs = new URLSearchParams();
+      if (params?.fromDate) qs.append('fromDate', params.fromDate);
+      if (params?.toDate) qs.append('toDate', params.toDate);
+      const query = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await request<{ success: boolean; data: DispatchReportResult }>(
+        `/dispatches/report${query}`
+      );
+      return res.data;
+    },
+
+    async undo(id: string): Promise<void> {
+      await request<{ success: boolean }>(`/dispatches/${id}/undo`, {
+        method: 'DELETE'
+      });
+    }
+  },
+
+  storedStock: {
+    async getAll(): Promise<StoredStockItem[]> {
+      const res = await request<{ success: boolean; data: StoredStockItem[] }>('/stored-stock');
+      return res.data;
+    },
+
+    async adjust(id: string, payload: StoredStockAdjustmentPayload): Promise<StoredStockItem> {
+      const res = await request<{ success: boolean; data: StoredStockItem }>(
+        `/stored-stock/${id}/adjust`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        }
+      );
+      return res.data;
     }
   },
 

@@ -63,6 +63,23 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
       return;
     }
 
+    if (session.user.mustChangePassword) {
+      const fullPath = `${req.baseUrl}${req.path}`.replace(/\/+$/, '');
+      const allowedWhenForced = new Set([
+        '/api/auth/me',
+        '/api/auth/change-password',
+        '/api/auth/logout'
+      ]);
+      if (!allowedWhenForced.has(fullPath)) {
+        res.status(403).json({
+          success: false,
+          code: 'PASSWORD_CHANGE_REQUIRED',
+          error: 'Debes cambiar tu contraseña antes de continuar.'
+        });
+        return;
+      }
+    }
+
     req.user = session.user;
     next();
   } catch (error) {

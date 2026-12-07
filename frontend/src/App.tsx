@@ -1,20 +1,54 @@
-import { useState, useEffect } from 'react';
-import { AuthProvider, useAuth } from './context/AuthContext.js';
-import { Navbar, type ActiveTab } from './components/Navbar.js';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { Routes, Route, Navigate } from 'react-router';
+import { AuthProvider } from './context/AuthContext.js';
+import { useAuth } from './context/useAuth.js';
+import { Navbar } from './components/Navbar.js';
 import { LoginView } from './components/LoginView.js';
 import { ChangePasswordView } from './components/ChangePasswordView.js';
-import { InventoryView } from './components/InventoryView.js';
-import { ProductsView } from './components/ProductsView.js';
-import { DailyOrderView } from './components/DailyOrderView.js';
-import { ProductionReportView } from './components/ProductionReportView.js';
-import { AdminUsersView } from './components/AdminUsersView.js';
-import { ItemModal } from './components/ItemModal.js';
-import { StockModal } from './components/StockModal.js';
 import { PastryLoading } from './components/PastryLoading.js';
+const InventoryView = lazy(() =>
+  import('./components/InventoryView.js').then(m => ({ default: m.InventoryView }))
+);
+const StoredStockView = lazy(() =>
+  import('./components/StoredStockView.js').then(m => ({ default: m.StoredStockView }))
+);
+const ProductsView = lazy(() =>
+  import('./components/ProductsView.js').then(m => ({ default: m.ProductsView }))
+);
+const ProductDetailView = lazy(() =>
+  import('./components/ProductDetailView.js').then(m => ({ default: m.ProductDetailView }))
+);
+const DailyOrderView = lazy(() =>
+  import('./components/DailyOrderView.js').then(m => ({ default: m.DailyOrderView }))
+);
+const DispatchView = lazy(() =>
+  import('./components/DispatchView.js').then(m => ({ default: m.DispatchView }))
+);
+const ProductionReportView = lazy(() =>
+  import('./components/ProductionReportView.js').then(m => ({ default: m.ProductionReportView }))
+);
+const AdminUsersView = lazy(() =>
+  import('./components/AdminUsersView.js').then(m => ({ default: m.AdminUsersView }))
+);
 import { IconAdmin, IconClose } from './components/Icons.js';
-import type { InventoryItem, StockAdjustmentPayload } from './types/index.js';
-import type { ItemFormData } from './validators/schemas.js';
-import { api } from './services/api.js';
+import { useInventoryStore } from './stores/inventoryStore.js';
+import { useStoredStockStore } from './stores/storedStockStore.js';
+import { useProductsStore } from './stores/productsStore.js';
+import { useOrderDraftStore } from './stores/orderDraftStore.js';
+import { useDispatchDraftStore } from './stores/dispatchDraftStore.js';
+
+interface PermissionRouteProps {
+  allowed: boolean;
+  fallbackPath: string;
+  children: ReactNode;
+}
+
+function PermissionRoute({ allowed, fallbackPath, children }: PermissionRouteProps) {
+  if (!allowed) {
+    return <Navigate to={fallbackPath} replace />;
+  }
+  return <>{children}</>;
+}
 
 function MainApp() {
   const {
@@ -26,50 +60,51 @@ function MainApp() {
     permissionNotice,
     dismissPermissionNotice
   } = useAuth();
-  const [activeTab, setActiveTab] = useState<ActiveTab>('inv');
-  const [refreshTrigger, setRefreshTrigger] = useState(0);
-  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
-
-  // Modales de Insumos
-  const [isItemModalOpen, setIsItemModalOpen] = useState(false);
-  const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
-
-  const [stockModalItem, setStockModalItem] = useState<InventoryItem | null>(null);
-  const [stockModalType, setStockModalType] = useState<'in' | 'out'>('in');
 
   const canViewInventory = hasPermission('inventory:view');
   const canViewProducts = hasPermission('products:view');
+  const canManageProducts = hasPermission('products:manage');
   const canViewOrders = hasPermission('orders:view');
+  const canViewDispatches = hasPermission('dispatch:view');
   const canViewProduction = hasPermission('production:view');
 
-  const canViewTab = (tab: ActiveTab): boolean => {
-    if (tab === 'inv') return canViewInventory;
-    if (tab === 'prod') return canViewProducts;
-    if (tab === 'ord') return canViewOrders;
-    if (tab === 'rep') return canViewProduction;
-    if (tab === 'admin') return isAdmin;
-    return false;
-  };
-
-  const firstAllowedTab: ActiveTab | null = canViewInventory
-    ? 'inv'
+  const firstAllowedPath: string | null = canViewInventory
+    ? '/inventario'
     : canViewProducts
-    ? 'prod'
+    ? '/productos'
     : canViewOrders
-    ? 'ord'
+    ? '/orden-del-dia'
+    : canViewDispatches
+    ? '/despachos'
     : canViewProduction
-    ? 'rep'
+    ? '/produccion'
     : isAdmin
-    ? 'admin'
+    ? '/admin'
     : null;
 
-  const currentTab = canViewTab(activeTab) ? activeTab : firstAllowedTab;
-
+  // Limpiar stores en memoria al cerrar sesión o cambiar de usuario
+  const activeUserId = user?.id ?? null;
   useEffect(() => {
-    if (isAuthenticated && canViewInventory) {
-      api.items.getAll().then(setInventoryItems).catch(console.error);
+    if (!isAuthenticated) {
+      useInventoryStore.getState().reset();
+      useStoredStockStore.getState().reset();
+      useProductsStore.getState().reset();
+      useOrderDraftStore.getState().resetAll();
+      useDispatchDraftStore.getState().resetAll();
     }
-  }, [isAuthenticated, refreshTrigger, canViewInventory]);
+  }, [isAuthenticated, activeUserId]);
+
+  // Precargar inventario y stock almacenado una sola vez por sesión según permisos
+  const mustChangePassword = Boolean(user?.mustChangePassword);
+  useEffect(() => {
+    if (!isAuthenticated || mustChangePassword) return;
+    if (canViewInventory || canManageProducts) {
+      void useInventoryStore.getState().fetchItems();
+    }
+    if (canViewInventory || canViewProducts || canManageProducts) {
+      void useStoredStockStore.getState().fetchStoredStock();
+    }
+  }, [isAuthenticated, mustChangePassword, canViewInventory, canViewProducts, canManageProducts, activeUserId]);
 
   if (authLoading) {
     return (
@@ -92,47 +127,9 @@ function MainApp() {
     return <ChangePasswordView />;
   }
 
-  const canManageInventory = hasPermission('inventory:manage');
-
-  const handleOpenNewItem = () => {
-    if (!canManageInventory) return;
-    setEditingItem(null);
-    setIsItemModalOpen(true);
-  };
-
-  const handleOpenEditItem = (item: InventoryItem) => {
-    if (!canManageInventory) return;
-    setEditingItem(item);
-    setIsItemModalOpen(true);
-  };
-
-  const handleSaveItem = async (data: ItemFormData) => {
-    if (editingItem) {
-      await api.items.update(editingItem.id, data);
-    } else {
-      await api.items.create(data);
-    }
-    setRefreshTrigger(prev => prev + 1);
-  };
-
-  const handleOpenStockAdjust = (item: InventoryItem, type: 'in' | 'out') => {
-    setStockModalItem(item);
-    setStockModalType(type);
-  };
-
-  const handleConfirmStockAdjust = async (payload: StockAdjustmentPayload) => {
-    if (!stockModalItem) return;
-    await api.items.adjustStock(stockModalItem.id, payload);
-    setRefreshTrigger(prev => prev + 1);
-  };
-
-  const handleOrderProcessed = () => {
-    setRefreshTrigger(prev => prev + 1);
-  };
-
   return (
     <div className="app-shell">
-      <Navbar activeTab={currentTab ?? 'inv'} onSelectTab={setActiveTab} />
+      <Navbar homePath={firstAllowedPath ?? '/'} />
 
       <main className="main-content">
         {permissionNotice && (
@@ -151,7 +148,7 @@ function MainApp() {
           </div>
         )}
 
-        {currentTab === null ? (
+        {firstAllowedPath === null ? (
           <div className="empty-state">
             <h3>Sin módulos habilitados</h3>
             <p className="m" style={{ marginTop: '0.45rem' }}>
@@ -159,51 +156,87 @@ function MainApp() {
             </p>
           </div>
         ) : (
-          <>
-            {currentTab === 'inv' && canViewInventory && (
-              <InventoryView
-                onNewItem={handleOpenNewItem}
-                onEditItem={handleOpenEditItem}
-                onAdjustStock={handleOpenStockAdjust}
-                refreshTrigger={refreshTrigger}
-              />
-            )}
+          <Suspense fallback={<PastryLoading message="Cargando vista..." />}>
+            <Routes>
+            <Route path="/" element={<Navigate to={firstAllowedPath} replace />} />
 
-            {currentTab === 'prod' && canViewProducts && (
-              <ProductsView inventoryItems={inventoryItems} />
-            )}
+            <Route
+              path="/inventario"
+              element={
+                <PermissionRoute allowed={canViewInventory} fallbackPath={firstAllowedPath}>
+                  <InventoryView />
+                </PermissionRoute>
+              }
+            />
 
-            {currentTab === 'ord' && canViewOrders && (
-              <DailyOrderView onOrderProcessed={handleOrderProcessed} />
-            )}
+            <Route
+              path="/stock-almacenado"
+              element={
+                <PermissionRoute allowed={canViewInventory} fallbackPath={firstAllowedPath}>
+                  <StoredStockView />
+                </PermissionRoute>
+              }
+            />
 
-            {currentTab === 'rep' && canViewProduction && (
-              <ProductionReportView />
-            )}
+            <Route
+              path="/productos"
+              element={
+                <PermissionRoute allowed={canViewProducts} fallbackPath={firstAllowedPath}>
+                  <ProductsView />
+                </PermissionRoute>
+              }
+            />
 
-            {currentTab === 'admin' && isAdmin && (
-              <AdminUsersView />
-            )}
-          </>
+            <Route
+              path="/productos/:id"
+              element={
+                <PermissionRoute allowed={canViewProducts} fallbackPath={firstAllowedPath}>
+                  <ProductDetailView />
+                </PermissionRoute>
+              }
+            />
+
+            <Route
+              path="/orden-del-dia"
+              element={
+                <PermissionRoute allowed={canViewOrders} fallbackPath={firstAllowedPath}>
+                  <DailyOrderView />
+                </PermissionRoute>
+              }
+            />
+
+            <Route
+              path="/despachos"
+              element={
+                <PermissionRoute allowed={canViewDispatches} fallbackPath={firstAllowedPath}>
+                  <DispatchView />
+                </PermissionRoute>
+              }
+            />
+
+            <Route
+              path="/produccion"
+              element={
+                <PermissionRoute allowed={canViewProduction} fallbackPath={firstAllowedPath}>
+                  <ProductionReportView />
+                </PermissionRoute>
+              }
+            />
+
+            <Route
+              path="/admin"
+              element={
+                <PermissionRoute allowed={isAdmin} fallbackPath={firstAllowedPath}>
+                  <AdminUsersView />
+                </PermissionRoute>
+              }
+            />
+
+            <Route path="*" element={<Navigate to={firstAllowedPath} replace />} />
+            </Routes>
+          </Suspense>
         )}
       </main>
-
-      {isItemModalOpen && canManageInventory && (
-        <ItemModal
-          item={editingItem}
-          onClose={() => setIsItemModalOpen(false)}
-          onSave={handleSaveItem}
-        />
-      )}
-
-      {stockModalItem && (
-        <StockModal
-          item={stockModalItem}
-          type={stockModalType}
-          onClose={() => setStockModalItem(null)}
-          onConfirm={handleConfirmStockAdjust}
-        />
-      )}
     </div>
   );
 }

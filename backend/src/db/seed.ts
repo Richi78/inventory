@@ -77,44 +77,151 @@ async function main() {
     console.log(`   👤 Usuario listo: ${user.name} (${user.email}) - Roles: ${roleRecords.map(r => r.name).join(', ')}`);
   }
 
-  // 2. Cargar Insumos del Taller
+  // 3. Cargar Insumos del Taller (idempotente por id o nombre)
+  const itemIdMap = new Map<string, string>();
   for (const item of seedItems) {
-    await prisma.item.upsert({
-      where: { id: item.id },
-      update: {},
-      create: {
-        id: item.id,
-        name: item.name,
-        category: item.category,
-        quantity: item.quantity,
-        unit: item.unit,
-        minThreshold: item.minThreshold,
-        maxThreshold: item.maxThreshold
+    const existingItem = await prisma.item.findFirst({
+      where: {
+        OR: [{ id: item.id }, { name: item.name }]
       }
     });
+
+    if (existingItem) {
+      itemIdMap.set(item.id, existingItem.id);
+    } else {
+      const created = await prisma.item.create({
+        data: {
+          id: item.id,
+          name: item.name,
+          category: item.category,
+          quantity: item.quantity,
+          unit: item.unit,
+          minThreshold: item.minThreshold,
+          maxThreshold: item.maxThreshold
+        }
+      });
+      itemIdMap.set(item.id, created.id);
+    }
   }
   console.log(`   🧁 ${seedItems.length} insumos de Celiciosa cargados en el inventario.`);
 
-  // 3. Cargar Productos y Recetas
-  for (const prod of seedProducts) {
-    const existing = await prisma.product.findUnique({ where: { id: prod.id } });
+  // 4. Cargar Productos y Recetas (primero Recetas Base creando su StoredStock, luego Despacho)
+  const orderedSeedProducts = [
+    ...seedProducts.filter(p => p.type === 'base'),
+    ...seedProducts.filter(p => p.type === 'dispatch')
+  ];
+  const storedStockIdMap = new Map<string, string>();
+
+  for (const prod of orderedSeedProducts) {
+    const existing = await prisma.product.findFirst({
+      where: {
+        OR: [{ id: prod.id }, { name: prod.name }]
+      },
+      include: {
+        storedStock: true,
+        ingredients: {
+          include: { item: true }
+        }
+      }
+    });
+
     if (!existing) {
-      await prisma.product.create({
-        data: {
-          id: prod.id,
-          name: prod.name,
-          yieldQuantity: prod.yieldQuantity,
-          yieldUnit: prod.yieldUnit,
-          ingredients: {
-            create: prod.ingredients.map(ing => ({
-              itemId: ing.itemId,
-              quantity: ing.quantity
-            }))
+      await prisma.$transaction(async tx => {
+        await tx.product.create({
+          data: {
+            id: prod.id,
+            name: prod.name,
+            type: prod.type,
+            sellableDirectly: prod.type === 'base' ? prod.sellableDirectly : false,
+            yieldQuantity: prod.yieldQuantity,
+            yieldUnit: prod.yieldUnit,
+            ingredients: {
+              create: prod.ingredients.map(ing => ({
+                itemId: ing.itemId ? (itemIdMap.get(ing.itemId) ?? ing.itemId) : null,
+                storedStockId: ing.storedStockId
+                  ? (storedStockIdMap.get(ing.storedStockId) ?? ing.storedStockId)
+                  : null,
+                quantity: ing.quantity
+              }))
+            }
+          }
+        });
+
+        if (prod.type === 'base') {
+          const createdStock = await tx.storedStock.create({
+            data: {
+              ...(prod.storedStockId ? { id: prod.storedStockId } : {}),
+              productId: prod.id,
+              quantity: 0,
+              unit: prod.yieldUnit
+            }
+          });
+          if (prod.storedStockId) {
+            storedStockIdMap.set(prod.storedStockId, createdStock.id);
           }
         }
       });
-      console.log(`   📦 Receta cargada: ${prod.name} (${prod.yieldQuantity} ${prod.yieldUnit})`);
+      console.log(`   📦 Receta cargada [${prod.type}]: ${prod.name} (${prod.yieldQuantity} ${prod.yieldUnit})`);
+    } else if (existing.type === 'base') {
+      if (!existing.storedStock) {
+        const createdStock = await prisma.storedStock.create({
+          data: {
+            ...(prod.storedStockId ? { id: prod.storedStockId } : {}),
+            productId: existing.id,
+            quantity: 0,
+            unit: existing.yieldUnit
+          }
+        });
+        if (prod.storedStockId) {
+          storedStockIdMap.set(prod.storedStockId, createdStock.id);
+        }
+      } else if (prod.storedStockId) {
+        storedStockIdMap.set(prod.storedStockId, existing.storedStock.id);
+      }
+    } else if (existing.type === 'dispatch') {
+      const legacyIngredientIds = existing.ingredients
+        .filter(ing => ing.item?.category === 'Elaborado')
+        .map(ing => ing.id);
+      const seedStoredIngredients = prod.ingredients.filter(ing => Boolean(ing.storedStockId));
+      const missingStoredIngredients = seedStoredIngredients.filter(ing => {
+        const resolvedId = storedStockIdMap.get(ing.storedStockId!) ?? ing.storedStockId!;
+        return !existing.ingredients.some(exIng => exIng.storedStockId === resolvedId);
+      });
+
+      if (legacyIngredientIds.length > 0 || missingStoredIngredients.length > 0) {
+        await prisma.$transaction(async tx => {
+          if (legacyIngredientIds.length > 0) {
+            await tx.productIngredient.deleteMany({
+              where: { id: { in: legacyIngredientIds } }
+            });
+          }
+          for (const ing of missingStoredIngredients) {
+            const resolvedId = storedStockIdMap.get(ing.storedStockId!) ?? ing.storedStockId!;
+            await tx.productIngredient.create({
+              data: {
+                productId: existing.id,
+                storedStockId: resolvedId,
+                quantity: ing.quantity
+              }
+            });
+          }
+        });
+        console.log(`   🔄 Receta de despacho sincronizada con StoredStock: ${existing.name}`);
+      }
     }
+  }
+
+  // 5. Limpiar ítems heredados con categoría 'Elaborado' que ya no tienen referencias
+  const removedLegacy = await prisma.item.deleteMany({
+    where: {
+      category: 'Elaborado',
+      ingredients: { none: {} },
+      consumptions: { none: {} },
+      dispatchConsumptions: { none: {} }
+    }
+  });
+  if (removedLegacy.count > 0) {
+    console.log(`   🧹 ${removedLegacy.count} ítem(s) heredado(s) 'Elaborado' limpiados.`);
   }
 
   console.log('✅ Base de datos inicializada con éxito.');

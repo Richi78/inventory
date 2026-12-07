@@ -3,6 +3,7 @@ import type { InventoryItem, InventoryCategory } from '../types/index.js';
 import { itemFormSchema, type ItemFormData } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { NumericInput } from './NumericInput.js';
+import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect.js';
 import { IconAlert, IconClose } from './Icons.js';
 import { PastryLoading } from './PastryLoading.js';
 
@@ -13,6 +14,7 @@ interface ItemModalProps {
 }
 
 const CATEGORIES: InventoryCategory[] = ['Ingrediente', 'Material', 'Limpieza', 'Otros'];
+const CATEGORY_OPTIONS: SearchableSelectOption[] = CATEGORIES.map(c => ({ value: c, label: c }));
 
 export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) => {
   const isEditing = Boolean(item);
@@ -68,8 +70,8 @@ export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) =
       setSaving(true);
       await onSave(validation.data);
       onClose();
-    } catch (err: any) {
-      setGeneralError(err.message || 'Error al guardar el insumo');
+    } catch (err: unknown) {
+      setGeneralError(err instanceof Error ? err.message : 'Error al guardar el insumo');
     } finally {
       setSaving(false);
     }
@@ -116,16 +118,15 @@ export const ItemModal: React.FC<ItemModalProps> = ({ item, onClose, onSave }) =
           <div className="modal-grid-2">
             <label>
               Categoría
-              <select
-                value={formData.category}
-                onChange={e => handleChange('category', e.target.value as InventoryCategory)}
-              >
-                {CATEGORIES.map(c => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <div style={{ marginTop: '0.25rem' }}>
+                <SearchableSelect
+                  value={formData.category}
+                  options={CATEGORY_OPTIONS}
+                  onChange={val => handleChange('category', val as InventoryCategory)}
+                  searchable={false}
+                  aria-label="Categoría"
+                />
+              </div>
             </label>
 
             <label>

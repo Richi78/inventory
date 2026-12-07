@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import {
   InventoryItem,
   CreateItemDTO,
@@ -8,6 +9,8 @@ import {
 } from '../types/inventory.js';
 import { seedItems } from '../data/seedItems.js';
 import { getPrisma, isDatabaseConfigured } from '../db/index.js';
+import { AppError } from '../utils/AppError.js';
+import { round2 } from './productsStore.shared.js';
 
 class InventoryService {
   private memoryItems: Map<string, InventoryItem> = new Map();
@@ -96,6 +99,27 @@ class InventoryService {
     return this.memoryItems.get(id);
   }
 
+  public async getByIds(ids: string[]): Promise<InventoryItem[]> {
+    this.logStorageMode();
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return [];
+
+    const prisma = getPrisma();
+    if (prisma) {
+      const rows = await prisma.item.findMany({
+        where: { id: { in: uniqueIds } }
+      });
+      return rows.map(mapPrismaItemToItem);
+    }
+
+    const result: InventoryItem[] = [];
+    for (const id of uniqueIds) {
+      const item = this.memoryItems.get(id);
+      if (item) result.push(item);
+    }
+    return result;
+  }
+
   public async create(dto: CreateItemDTO): Promise<InventoryItem> {
     this.logStorageMode();
     const quantity = Math.max(0, dto.quantity ?? 0);
@@ -157,8 +181,11 @@ class InventoryService {
           data
         });
         return mapPrismaItemToItem(updated);
-      } catch {
-        return undefined;
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+          return undefined;
+        }
+        throw error;
       }
     }
 
@@ -191,36 +218,43 @@ class InventoryService {
     const prisma = getPrisma();
 
     if (prisma) {
-      const current = await this.getById(id);
-      if (!current) return undefined;
+      const updatedItem = await prisma.$transaction(async tx => {
+        const locked = await tx.$queryRaw<Array<{ id: string; quantity: number }>>`
+          SELECT id, quantity FROM items WHERE id = ${id} FOR UPDATE
+        `;
+        if (locked.length === 0) return null;
 
-      let newQuantity = current.quantity;
-      if (dto.type === 'in') {
-        newQuantity += Math.max(0, dto.amount);
-      } else if (dto.type === 'out') {
-        newQuantity = Math.max(0, newQuantity - Math.max(0, dto.amount));
-      } else if (dto.type === 'set') {
-        newQuantity = Math.max(0, dto.amount);
-      }
+        const prevQuantity = round2(locked[0].quantity);
+        const amount = round2(Math.max(0, dto.amount));
+        let newQuantity = prevQuantity;
+        if (dto.type === 'in') {
+          newQuantity = round2(prevQuantity + amount);
+        } else if (dto.type === 'out') {
+          newQuantity = round2(Math.max(0, prevQuantity - amount));
+        } else if (dto.type === 'set') {
+          newQuantity = amount;
+        }
 
-      // Transacción atómica: actualizar item y registrar movimiento
-      const [updatedItem] = await prisma.$transaction([
-        prisma.item.update({
+        const saved = await tx.item.update({
           where: { id },
           data: { quantity: newQuantity }
-        }),
-        prisma.stockMovement.create({
+        });
+
+        await tx.stockMovement.create({
           data: {
             itemId: id,
             type: dto.type,
-            amount: dto.amount,
-            previousQuantity: current.quantity,
+            amount,
+            previousQuantity: prevQuantity,
             newQuantity,
             reason: dto.reason || null
           }
-        })
-      ]);
+        });
 
+        return saved;
+      });
+
+      if (!updatedItem) return undefined;
       return mapPrismaItemToItem(updatedItem);
     }
 
@@ -228,14 +262,15 @@ class InventoryService {
     const existing = this.memoryItems.get(id);
     if (!existing) return undefined;
 
-    let newQuantity = existing.quantity;
+    const amount = round2(Math.max(0, dto.amount));
+    let newQuantity = round2(existing.quantity);
 
     if (dto.type === 'in') {
-      newQuantity += Math.max(0, dto.amount);
+      newQuantity = round2(newQuantity + amount);
     } else if (dto.type === 'out') {
-      newQuantity = Math.max(0, newQuantity - Math.max(0, dto.amount));
+      newQuantity = round2(Math.max(0, newQuantity - amount));
     } else if (dto.type === 'set') {
-      newQuantity = Math.max(0, dto.amount);
+      newQuantity = amount;
     }
 
     const updated: InventoryItem = {
@@ -259,8 +294,19 @@ class InventoryService {
           where: { id }
         });
         return true;
-      } catch {
-        return false;
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError) {
+          if (error.code === 'P2025') {
+            return false;
+          }
+          if (error.code === 'P2003') {
+            throw new AppError(
+              'No se puede eliminar este insumo porque está siendo utilizado en recetas, movimientos o historial de producción/despacho.',
+              400
+            );
+          }
+        }
+        throw error;
       }
     }
 

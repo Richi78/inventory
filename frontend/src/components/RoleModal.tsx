@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { RoleDTO, CreateRoleFormData, UpdateRoleFormData } from '../types/index.js';
-import { APP_PERMISSIONS, DEFAULT_USER_PERMISSIONS, ALL_ADMIN_PERMISSIONS } from '../types/index.js';
+import { APP_PERMISSIONS, DEFAULT_USER_PERMISSIONS } from '../types/index.js';
 import { createRoleSchema, updateRoleSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
 import { IconAdmin, IconAlert, IconClose } from './Icons.js';
@@ -30,6 +30,7 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const assignablePermissions = APP_PERMISSIONS.filter(p => p.id !== 'admin:access').map(p => p.id);
   const modules = Array.from(new Set(APP_PERMISSIONS.filter(p => p.id !== 'admin:access').map(p => p.module)));
 
   const handleTogglePermission = (permId: string) => {
@@ -39,7 +40,7 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
   };
 
   const handleSelectAll = () => {
-    setPermissions([...ALL_ADMIN_PERMISSIONS]);
+    setPermissions(assignablePermissions);
   };
 
   const handleSelectNone = () => {
@@ -79,8 +80,8 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
         setSaving(true);
         await onSave(validation.data);
         onClose();
-      } catch (err: any) {
-        setGeneralError(err.message || 'Error al actualizar el rol');
+      } catch (err: unknown) {
+        setGeneralError(err instanceof Error ? err.message : 'Error al actualizar el rol');
       } finally {
         setSaving(false);
       }
@@ -102,8 +103,8 @@ export const RoleModal: React.FC<RoleModalProps> = ({ role, onClose, onSave }) =
         setSaving(true);
         await onSave(validation.data as CreateRoleFormData);
         onClose();
-      } catch (err: any) {
-        setGeneralError(err.message || 'Error al crear el rol');
+      } catch (err: unknown) {
+        setGeneralError(err instanceof Error ? err.message : 'Error al crear el rol');
       } finally {
         setSaving(false);
       }

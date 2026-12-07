@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import {
@@ -13,7 +14,7 @@ import {
   ALL_ADMIN_PERMISSIONS,
   DEFAULT_USER_PERMISSIONS
 } from '../types/auth.js';
-import { seedRoles, seedUsers } from '../data/seedUsers.js';
+import { seedRoles, seedUsers, SEED_ROLE_IDS } from '../data/seedUsers.js';
 import { getPrisma } from '../db/index.js';
 
 function resolveJwtSecret(): string {
@@ -210,19 +211,19 @@ class AuthService {
         }
       });
 
-      // Sincronizar caché de permisos acumulados en cada usuario afectado por este rol
+      // Sincronizar caché de permisos acumulados en cada usuario afectado por este rol en un solo UPDATE masivo
       if (dto.permissions !== undefined && updated.users.length > 0) {
-        for (const u of updated.users) {
+        const values = updated.users.map(u => {
           const isUserAdmin = u.role === 'admin' || u.roles.some(r => r.name === 'Administrador');
           const accumulatedPermissions = isUserAdmin
             ? [...ALL_ADMIN_PERMISSIONS]
             : Array.from(new Set(u.roles.flatMap(r => r.permissions || [])));
+          return Prisma.sql`(${u.id}::text, ${accumulatedPermissions}::text[])`;
+        });
 
-          await prisma.user.update({
-            where: { id: u.id },
-            data: { permissions: accumulatedPermissions }
-          });
-        }
+        await prisma.$executeRaw(
+          Prisma.sql`UPDATE users AS u SET permissions = v.permissions, updated_at = NOW() FROM (VALUES ${Prisma.join(values)}) AS v(id, permissions) WHERE u.id = v.id`
+        );
       }
 
       return {
@@ -305,9 +306,9 @@ class AuthService {
       return [dto.roleId];
     }
     if (dto.role === 'admin') {
-      return ['role-admin'];
+      return [SEED_ROLE_IDS.admin];
     }
-    return ['role-operator'];
+    return [SEED_ROLE_IDS.operator];
   }
 
   public async register(dto: RegisterDTO): Promise<{ user: UserPayload; token: string }> {
@@ -452,12 +453,12 @@ class AuthService {
       });
 
       if (!user) {
-        throw new Error('Credenciales inválidas (usuario no encontrado)');
+        throw new Error('Credenciales inválidas');
       }
 
       const isValid = await bcrypt.compare(dto.password, user.passwordHash);
       if (!isValid) {
-        throw new Error('Credenciales inválidas (contraseña incorrecta)');
+        throw new Error('Credenciales inválidas');
       }
 
       const isUserAdmin =
@@ -490,12 +491,12 @@ class AuthService {
     );
 
     if (!user) {
-      throw new Error('Credenciales inválidas (usuario no encontrado)');
+      throw new Error('Credenciales inválidas');
     }
 
     const isValid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!isValid) {
-      throw new Error('Credenciales inválidas (contraseña incorrecta)');
+      throw new Error('Credenciales inválidas');
     }
 
     const matchedRoles = user.roleIds.map(rid => this.memoryRoles.get(rid)).filter(Boolean) as RoleDTO[];
@@ -681,15 +682,16 @@ class AuthService {
         });
       }
 
-      // Validar si el usuario actual intenta removerse a sí mismo el rol de administrador
-      if (id === currentUserId) {
-        const willBeAdmin =
-          (dto.role ? dto.role === 'admin' : false) ||
-          targetRoleRecords.some(r => r.name === 'Administrador');
+      const hasRoleInput = Boolean((dto.roleIds && dto.roleIds.length > 0) || dto.roleId);
+      const isUserAdmin =
+        (dto.role !== undefined
+          ? dto.role === 'admin'
+          : !hasRoleInput && existingUser.role === 'admin') ||
+        targetRoleRecords.some(r => r.name === 'Administrador');
 
-        if (!willBeAdmin) {
-          throw new Error('No puedes remover el rol de Administrador de tu propia cuenta conectada.');
-        }
+      // Validar si el usuario actual intenta removerse a sí mismo el rol de administrador
+      if (id === currentUserId && !isUserAdmin) {
+        throw new Error('No puedes remover el rol de Administrador de tu propia cuenta conectada.');
       }
 
       const dataToUpdate: any = {};
@@ -717,6 +719,7 @@ class AuthService {
       }
       if (dto.password && dto.password.trim().length >= 3) {
         dataToUpdate.passwordHash = await bcrypt.hash(dto.password, 10);
+        dataToUpdate.tokenVersion = { increment: 1 };
       }
 
       if (dto.roleIds || dto.roleId) {
@@ -724,10 +727,6 @@ class AuthService {
           set: targetRoleRecords.map(r => ({ id: r.id }))
         };
       }
-
-      const isUserAdmin =
-        (dto.role ? dto.role === 'admin' : false) ||
-        targetRoleRecords.some(r => r.name === 'Administrador');
 
       dataToUpdate.role = isUserAdmin ? 'admin' : 'user';
 
@@ -796,6 +795,7 @@ class AuthService {
       permissions: accumulatedPermissions,
       mustChangePassword: dto.mustChangePassword !== undefined ? dto.mustChangePassword : user.mustChangePassword,
       passwordHash: dto.password && dto.password.trim().length >= 3 ? await bcrypt.hash(dto.password, 10) : user.passwordHash,
+      tokenVersion: dto.password && dto.password.trim().length >= 3 ? (user.tokenVersion ?? 0) + 1 : user.tokenVersion,
       updatedAt: new Date().toISOString()
     };
 

@@ -1,30 +1,28 @@
-import React, { useState, useEffect, useId, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useId, useMemo } from 'react';
 import {
-  BAKE_OUTCOME_OPTIONS,
-  KITCHEN_TAG_OPTIONS,
-  type ProductDetail,
   type OrderCalculationResult,
   type DailyOrderSummary
 } from '../types/index.js';
 import { api } from '../services/api.js';
 import { ConfirmModal } from './ConfirmModal.js';
+import { DateInput } from './DateInput.js';
+import { DispatchView } from './DispatchView.js';
 import { NumericInput } from './NumericInput.js';
 import { Pagination } from './Pagination.js';
 import { PastryLoading } from './PastryLoading.js';
-import { useAuth } from '../context/AuthContext.js';
-import { IconPlus, IconTrash, IconAlert, IconOrders, IconCheck, IconRefresh, IconClose } from './Icons.js';
+import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect.js';
+import { useAuth } from '../context/useAuth.js';
+import { useInventoryStore } from '../stores/inventoryStore.js';
+import { useStoredStockStore } from '../stores/storedStockStore.js';
+import { useProductsStore } from '../stores/productsStore.js';
+import { useOrderDraftStore, computeExpectedYield, round2 } from '../stores/orderDraftStore.js';
+import { IconAlert, IconOrders, IconCheck, IconRefresh, IconClose, IconDispatch } from './Icons.js';
 import {
   formatDateHeading,
   formatRecipeFraction,
-  formatUTCTime,
-  getOutcomeBadgeClass,
-  getOutcomeEmoji,
-  toUTCDateStr
+  formatLocalTime,
+  toLocalDateStr
 } from '../utils/orders.js';
-
-interface DailyOrderViewProps {
-  onOrderProcessed: () => void;
-}
 
 const RECIPE_PRESETS = [
   { label: '¼', value: 0.25, title: 'Un cuarto de receta (0.25)' },
@@ -34,36 +32,62 @@ const RECIPE_PRESETS = [
   { label: '2', value: 2, title: 'Doble receta (2)' }
 ];
 
-function computeExpectedYield(product: ProductDetail | undefined, recipesCount: number): number {
-  if (!product || recipesCount <= 0) return 0;
-  return Math.round(product.yieldQuantity * recipesCount * 100) / 100;
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
-interface OrderLineDraft {
-  productId: string;
-  recipesCount: number;
-  usableYield?: number;
-  usableYieldCustom: boolean;
-}
-
-export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed }) => {
+export const DailyOrderView: React.FC = () => {
   const { user, hasPermission } = useAuth();
   const canCreate = hasPermission('orders:create');
   const canUndo = hasPermission('orders:undo');
+  const canViewInventory = hasPermission('inventory:view');
+  const canViewProducts = hasPermission('products:view');
+  const canManageProducts = hasPermission('products:manage');
+  const canRefreshStoredStock = canViewInventory || canViewProducts || canManageProducts;
+  const canViewOrders = hasPermission('orders:view');
+  const canViewDispatches = hasPermission('dispatch:view');
+  const canDispatchCreate = hasPermission('dispatch:create');
+
+  const [viewMode, setViewMode] = useState<'production' | 'dispatch'>('production');
 
   const dateId = useId();
   const notesId = useId();
-  const outcomeId = useId();
   const filterDateId = useId();
-  const filterOutcomeId = useId();
   const linesIdPrefix = useId();
 
-  const [products, setProducts] = useState<ProductDetail[]>([]);
-  const [loadingProducts, setLoadingProducts] = useState(true);
+  const products = useProductsStore(state => state.products);
+  const loadingProducts = useProductsStore(state => state.loading);
+  const productsLoaded = useProductsStore(state => state.loaded);
+  const productsError = useProductsStore(state => state.error);
+  const fetchProducts = useProductsStore(state => state.fetchProducts);
+
+  const baseProducts = useMemo(
+    () => products.filter(p => p.type === 'base'),
+    [products]
+  );
+
+  const baseProductOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      baseProducts.map(p => ({
+        value: p.id,
+        label: p.name,
+        meta: `${p.yieldQuantity} ${p.yieldUnit}`
+      })),
+    [baseProducts]
+  );
+
+  const fetchInventoryItems = useInventoryStore(state => state.fetchItems);
+  const fetchStoredStock = useStoredStockStore(state => state.fetchStoredStock);
+
+  // Borrador del formulario persistido en memoria entre navegaciones
+  const date = useOrderDraftStore(state => state.date);
+  const notes = useOrderDraftStore(state => state.notes);
+  const lines = useOrderDraftStore(state => state.lines);
+  const force = useOrderDraftStore(state => state.force);
+  const setDate = useOrderDraftStore(state => state.setDate);
+  const setNotes = useOrderDraftStore(state => state.setNotes);
+  const setForce = useOrderDraftStore(state => state.setForce);
+  const ensureInitialized = useOrderDraftStore(state => state.ensureInitialized);
+  const updateLine = useOrderDraftStore(state => state.updateLine);
+  const updateUsableYield = useOrderDraftStore(state => state.updateUsableYield);
+  const updateDispatchNow = useOrderDraftStore(state => state.updateDispatchNow);
+  const resetAfterSubmit = useOrderDraftStore(state => state.resetAfterSubmit);
 
   // Resumen paginado por día (qué se horneó y qué se consumió)
   const [dailyDays, setDailyDays] = useState<DailyOrderSummary[]>([]);
@@ -74,79 +98,64 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
   const [totalPages, setTotalPages] = useState(1);
   const [totalOrders, setTotalOrders] = useState(0);
   const [filterDate, setFilterDate] = useState('');
-  const [filterOutcome, setFilterOutcome] = useState('');
   const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
 
   const [orderToUndo, setOrderToUndo] = useState<{ id: string; date: string } | null>(null);
 
-  // Formulario de registro del día (en UTC)
-  const [date, setDate] = useState(() => toUTCDateStr());
-  const [notes, setNotes] = useState('');
-  const [outcome, setOutcome] = useState<string>('Horneado correcto');
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [lines, setLines] = useState<OrderLineDraft[]>([]);
-  const [force, setForce] = useState(false);
-
-  const [calculation, setCalculation] = useState<OrderCalculationResult | null>(null);
+  const [rawCalculation, setRawCalculation] = useState<OrderCalculationResult | null>(null);
   const [calculating, setCalculating] = useState(false);
+  const [calcVersion, setCalcVersion] = useState(0);
+  const [summaryRefreshTick, setSummaryRefreshTick] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const displayError = error || productsError;
 
-  const fetchProducts = async () => {
-    try {
-      setLoadingProducts(true);
-      const prodsData = await api.products.getAll();
-      setProducts(prodsData);
-      if (prodsData.length > 0) {
-        const first = prodsData[0];
-        setLines(prev =>
-          prev.length === 0
-            ? [
-                {
-                  productId: first.id,
-                  recipesCount: 1,
-                  usableYield: computeExpectedYield(first, 1),
-                  usableYieldCustom: false
-                }
-              ]
-            : prev
-        );
-      }
-    } catch (err: any) {
-      setError(err.message || 'Error al cargar recetas');
-    } finally {
-      setLoadingProducts(false);
+  useEffect(() => {
+    if (canViewProducts || canViewOrders) {
+      void fetchProducts();
     }
-  };
+  }, [fetchProducts, canViewProducts, canViewOrders]);
 
-  const fetchDailySummary = useCallback(async () => {
-    try {
-      setLoadingDays(true);
-      const res = await api.orders.getDailySummary({
+  useEffect(() => {
+    if (baseProducts.length > 0) {
+      ensureInitialized(baseProducts);
+    }
+  }, [baseProducts, ensureInitialized]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingDays(true);
+    api.orders
+      .getDailySummary({
         page,
         limit: pageSize,
-        date: filterDate || undefined,
-        outcome: filterOutcome || undefined
+        date: filterDate || undefined
+      })
+      .then(res => {
+        if (cancelled) return;
+        setDailyDays(res.days);
+        setTotalDays(res.pagination.totalDays);
+        setTotalPages(res.pagination.totalPages);
+        setTotalOrders(res.pagination.totalOrders);
+        if (res.pagination.page !== page) {
+          setPage(res.pagination.page);
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : 'Error al cargar resumen por día');
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingDays(false);
+        }
       });
-      setDailyDays(res.days);
-      setTotalDays(res.pagination.totalDays);
-      setTotalPages(res.pagination.totalPages);
-      setTotalOrders(res.pagination.totalOrders);
-    } catch (err: any) {
-      setError(err.message || 'Error al cargar resumen por día');
-    } finally {
-      setLoadingDays(false);
-    }
-  }, [page, pageSize, filterDate, filterOutcome]);
 
-  useEffect(() => {
-    fetchProducts();
-  }, []);
-
-  useEffect(() => {
-    fetchDailySummary();
-  }, [fetchDailySummary]);
+    return () => {
+      cancelled = true;
+    };
+  }, [page, pageSize, filterDate, summaryRefreshTick]);
 
   // Clave solo con producto y porción para no recalcular insumos al editar la cantidad aprovechable
   const calculationInputKey = useMemo(
@@ -161,127 +170,73 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
   // Cálculo en vivo de insumos según recetas completas o medias recetas elegidas
   useEffect(() => {
     const validLines = lines
+      .slice(0, 1)
       .filter(l => l.productId && l.recipesCount > 0)
       .map(l => ({ productId: l.productId, recipesCount: l.recipesCount }));
+
     if (validLines.length === 0) {
-      setCalculation(null);
       return;
     }
 
+    let cancelled = false;
     const timer = setTimeout(async () => {
       try {
         setCalculating(true);
         const res = await api.orders.calculate(validLines);
-        setCalculation(res);
-      } catch (err: any) {
+        if (!cancelled) {
+          setRawCalculation(res);
+        }
+      } catch (err: unknown) {
         console.error('Error al calcular necesidades:', err);
       } finally {
-        setCalculating(false);
+        if (!cancelled) {
+          setCalculating(false);
+        }
       }
     }, 220);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [calculationInputKey]);
+  }, [calculationInputKey, calcVersion]);
 
-  const handleAddLine = () => {
-    if (products.length === 0) return;
-    const first = products[0];
-    setLines(prev => [
-      ...prev,
-      {
-        productId: first.id,
-        recipesCount: 1,
-        usableYield: computeExpectedYield(first, 1),
-        usableYieldCustom: false
-      }
-    ]);
-  };
+  const calculation = calculationInputKey ? rawCalculation : null;
 
-  const handleRemoveLine = (index: number) => {
-    setLines(prev => {
-      const updated = prev.filter((_, idx) => idx !== index);
-      if (updated.length > 0) return updated;
-      const first = products[0];
-      return [
-        {
-          productId: first?.id || '',
-          recipesCount: 1,
-          usableYield: computeExpectedYield(first, 1),
-          usableYieldCustom: false
-        }
-      ];
-    });
-  };
-
-  const handleLineChange = (index: number, field: 'productId' | 'recipesCount', value: any) => {
-    setLines(prev => {
-      const updated = [...prev];
-      const current = updated[index];
-      if (!current) return prev;
-
-      if (field === 'productId') {
-        const nextProduct = products.find(p => p.id === value);
-        updated[index] = {
-          ...current,
-          productId: value,
-          usableYield: computeExpectedYield(nextProduct, current.recipesCount),
-          usableYieldCustom: false
-        };
-      } else {
-        const nextCount = Number(value) || 0;
-        const selectedProduct = products.find(p => p.id === current.productId);
-        updated[index] = {
-          ...current,
-          recipesCount: nextCount,
-          usableYield: current.usableYieldCustom
-            ? current.usableYield
-            : computeExpectedYield(selectedProduct, nextCount)
-        };
-      }
-      return updated;
-    });
+  const handleLineChange = (
+    index: number,
+    field: 'productId' | 'recipesCount',
+    value: string | number
+  ) => {
+    updateLine(index, field, value, baseProducts);
   };
 
   const handleUsableYieldChange = (index: number, value: number, rawString: string) => {
-    setLines(prev => {
-      const updated = [...prev];
-      const current = updated[index];
-      if (!current) return prev;
-
-      if (rawString === '') {
-        updated[index] = {
-          ...current,
-          usableYield: undefined,
-          usableYieldCustom: false
-        };
-      } else {
-        updated[index] = {
-          ...current,
-          usableYield: Math.max(0, round2(value)),
-          usableYieldCustom: true
-        };
-      }
-      return updated;
-    });
-  };
-
-  const toggleTag = (tag: string) => {
-    setSelectedTags(prev => (prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]));
+    updateUsableYield(index, value, rawString);
   };
 
   const handleSubmitOrder = async () => {
     setError(null);
     setSuccessMessage(null);
     const validLines = lines
+      .slice(0, 1)
       .filter(l => l.productId && l.recipesCount > 0)
       .map(l => {
-        const prod = products.find(p => p.id === l.productId);
+        const prod = baseProducts.find(p => p.id === l.productId);
         const expectedYield = computeExpectedYield(prod, l.recipesCount);
+        const usable = l.usableYield !== undefined ? l.usableYield : expectedYield;
+        const canInstantDispatch = canDispatchCreate && Boolean(prod?.sellableDirectly);
+        const dispatchNow = canInstantDispatch
+          ? l.dispatchNowAll
+            ? usable
+            : Math.min(usable, l.dispatchNowQuantity || 0)
+          : 0;
         return {
           productId: l.productId,
           recipesCount: l.recipesCount,
-          usableYield: l.usableYield !== undefined ? l.usableYield : expectedYield
+          usableYield: usable,
+          ...(dispatchNow > 0 ? { dispatchNowQuantity: dispatchNow } : {})
         };
       });
 
@@ -300,8 +255,6 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
       const created = await api.orders.create({
         date,
         notes: notes || undefined,
-        outcome,
-        tags: selectedTags,
         force,
         items: validLines
       });
@@ -313,29 +266,22 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
       const extraCount = created.consumptions.length > 4 ? ` y ${created.consumptions.length - 4} más` : '';
 
       setSuccessMessage(
-        `Horneado del ${date.split('-').reverse().join('/')} (${created.outcome}) registrado: ${consumedSummary}${extraCount}.`
+        `Horneado del ${date.split('-').reverse().join('/')} registrado: ${consumedSummary}${extraCount}.`
       );
 
-      setNotes('');
-      setOutcome('Horneado correcto');
-      setSelectedTags([]);
-      setForce(false);
-      if (products.length > 0) {
-        const first = products[0];
-        setLines([
-          {
-            productId: first.id,
-            recipesCount: 1,
-            usableYield: computeExpectedYield(first, 1),
-            usableYieldCustom: false
-          }
-        ]);
-      }
+      resetAfterSubmit(baseProducts);
+      setCalcVersion(v => v + 1);
       setPage(1);
-      await fetchDailySummary();
-      onOrderProcessed();
-    } catch (err: any) {
-      setError(err.message || 'Error al registrar el horneado');
+      setSummaryRefreshTick(t => t + 1);
+      void fetchProducts({ force: true });
+      if (canViewInventory) {
+        void fetchInventoryItems({ force: true });
+      }
+      if (canRefreshStoredStock) {
+        void fetchStoredStock({ force: true });
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Error al registrar el horneado');
     } finally {
       setSubmitting(false);
     }
@@ -345,32 +291,27 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
     if (!orderToUndo) return;
     await api.orders.undo(orderToUndo.id);
     setSuccessMessage(`Tanda del ${orderToUndo.date.split('-').reverse().join('/')} anulada y stock devuelto al inventario.`);
-    await fetchDailySummary();
-    onOrderProcessed();
+    setCalcVersion(v => v + 1);
+    setSummaryRefreshTick(t => t + 1);
+    void fetchProducts({ force: true });
+    if (canViewInventory) {
+      void fetchInventoryItems({ force: true });
+    }
+    if (canRefreshStoredStock) {
+      void fetchStoredStock({ force: true });
+    }
   };
 
   const toggleDayExpand = (dayDate: string) => {
     setExpandedDays(prev => ({ ...prev, [dayDate]: !prev[dayDate] }));
   };
 
-  if (loadingProducts) {
+  if (loadingProducts && !productsLoaded) {
     return (
       <PastryLoading
         message="Preparando módulo de orden del día..."
         subtitle="Cargando recetas listas para hornear"
       />
-    );
-  }
-
-  if (products.length === 0) {
-    return (
-      <div className="empty-state">
-        <h3>Primero crea un producto</h3>
-        <p className="m" style={{ marginTop: '0.5rem' }}>
-          Para registrar lo horneado del día, primero debes cargar al menos una receta en la pestaña{' '}
-          <b>Recetas</b>.
-        </p>
-      </div>
     );
   }
 
@@ -380,15 +321,55 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
         <div>
           <h1>Orden del Día y Consumo</h1>
           <p className="page-header-subtitle">
-            Registra lo horneado por fecha (recetas completas, medias recetas o fracciones) para descontar insumos del inventario automáticamente.
+            {viewMode === 'production'
+              ? 'Registra lo horneado para descontar insumos del inventario y sumar el resultado al Stock Almacenado.'
+              : 'Registra despachos o pedidos descontando del Stock Almacenado y de los insumos de armado.'}
           </p>
         </div>
+
+        {canViewDispatches && (
+          <div className="bar" role="tablist" aria-label="Modo de Orden del Día" style={{ marginBottom: 0 }}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'production'}
+              className={`tag-toggle ${viewMode === 'production' ? 'active' : ''}`}
+              onClick={() => setViewMode('production')}
+            >
+              <IconOrders size={15} />
+              <span>Producción / Horneado</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'dispatch'}
+              className={`tag-toggle ${viewMode === 'dispatch' ? 'active' : ''}`}
+              onClick={() => setViewMode('dispatch')}
+            >
+              <IconDispatch size={15} />
+              <span>Despacho / Pedidos</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {error && (
+      {viewMode === 'dispatch' && canViewDispatches ? (
+        <DispatchView embedded />
+      ) : baseProducts.length === 0 ? (
+        <div className="empty-state">
+          <h3>Primero crea una receta base</h3>
+          <p className="m" style={{ marginTop: '0.5rem' }}>
+            Para registrar lo horneado del día, primero debes cargar al menos una <b>Receta Base</b> en la pestaña{' '}
+            <b>Recetas</b>.
+          </p>
+        </div>
+      ) : (
+        <>
+
+      {displayError && (
         <div className="general-error" role="alert">
           <IconAlert />
-          <span>{error}</span>
+          <span>{displayError}</span>
         </div>
       )}
 
@@ -426,88 +407,27 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
             )}
           </div>
 
-          <div className="form-grid-date-notes">
-            <div>
-              <label htmlFor={dateId} style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.25rem' }}>
-                Fecha de horneado
-              </label>
-              <input
-                id={dateId}
-                type="date"
-                value={date}
-                onChange={e => setDate(e.target.value)}
-                style={{ width: '100%' }}
-              />
-            </div>
-
-            <div>
-              <label htmlFor={notesId} style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.25rem' }}>
-                Tanda / Nota (opcional)
-              </label>
-              <input
-                id={notesId}
-                type="text"
-                value={notes}
-                onChange={e => setNotes(e.target.value)}
-                placeholder="Ej. Tanda mañana, Pedido especial..."
-                style={{ width: '100%' }}
-              />
-            </div>
-          </div>
-
-          <div style={{ marginBottom: '0.9rem' }}>
-            <label htmlFor={outcomeId} style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.25rem' }}>
-              Resultado del horneado
+          <div style={{ marginBottom: '0.9rem', maxWidth: '240px' }}>
+            <label htmlFor={dateId} style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.25rem' }}>
+              Fecha de horneado
             </label>
-            <select
-              id={outcomeId}
-              value={outcome}
-              onChange={e => setOutcome(e.target.value)}
+            <DateInput
+              id={dateId}
+              value={date}
+              onChange={setDate}
               style={{ width: '100%' }}
-            >
-              {BAKE_OUTCOME_OPTIONS.map(opt => (
-                <option key={opt} value={opt}>
-                  {getOutcomeEmoji(opt)} {opt}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div style={{ marginBottom: '1.1rem' }}>
-            <div
-              className="m"
-              style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem' }}
-            >
-              Etiquetas rápidas de cocina (opcional)
-            </div>
-            <div role="group" aria-label="Etiquetas rápidas de cocina" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-              {KITCHEN_TAG_OPTIONS.map(tag => {
-                const active = selectedTags.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    className={`tag-toggle${active ? ' active' : ''}`}
-                    aria-pressed={active}
-                    onClick={() => toggleTag(tag)}
-                  >
-                    {active ? '✓ ' : ''}
-                    {tag}
-                  </button>
-                );
-              })}
-            </div>
+            />
           </div>
 
           <div
             className="m"
             style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.55rem' }}
           >
-            Productos y porción de receta horneada
+            Producto y porción de receta horneada
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-            {lines.map((line, idx) => {
+            {lines.slice(0, 1).map((line, idx) => {
               const selectedProduct = products.find(p => p.id === line.productId);
               const yieldTotal = computeExpectedYield(selectedProduct, line.recipesCount);
               const unitLabel = selectedProduct?.yieldUnit || 'unidades';
@@ -534,19 +454,15 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <select
+                    <SearchableSelect
                       id={productSelectId}
                       aria-label={`Producto línea ${idx + 1}`}
-                      style={{ flex: '1 1 180px', minWidth: 0 }}
+                      style={{ flex: '1 1 200px', minWidth: 0, width: 'auto' }}
                       value={line.productId}
-                      onChange={e => handleLineChange(idx, 'productId', e.target.value)}
-                    >
-                      {products.map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
+                      options={baseProductOptions}
+                      onChange={val => handleLineChange(idx, 'productId', val)}
+                      searchPlaceholder="Buscar receta base…"
+                    />
 
                     <NumericInput
                       id={recipesInputId}
@@ -557,16 +473,6 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                       placeholder="1"
                       min={0.05}
                     />
-
-                    <button
-                      type="button"
-                      className="danger icon-only"
-                      onClick={() => handleRemoveLine(idx)}
-                      aria-label="Quitar producto de la orden"
-                      title="Quitar producto"
-                    >
-                      <IconTrash size={14} />
-                    </button>
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -642,20 +548,78 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                         : `✓ ${effectiveUsable.toLocaleString('es-BO')} / ${yieldTotal.toLocaleString('es-BO')} (100% aprovechable)`}
                     </span>
                   </div>
+
+                  {canDispatchCreate && selectedProduct?.sellableDirectly && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        flexWrap: 'wrap',
+                        paddingTop: '0.45rem',
+                        borderTop: '1px dashed var(--bd)'
+                      }}
+                    >
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={line.dispatchNowAll}
+                          onChange={e =>
+                            updateDispatchNow(idx, { dispatchNowAll: e.target.checked }, baseProducts)
+                          }
+                          style={{ width: 'auto' }}
+                        />
+                        <span>Despachar todo ahora</span>
+                      </label>
+
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        <span className="m" style={{ fontSize: '0.78rem' }}>Despachar ahora:</span>
+                        <NumericInput
+                          aria-label={`Cantidad a despachar ahora línea ${idx + 1}`}
+                          style={{ width: '78px', textAlign: 'center' }}
+                          value={line.dispatchNowAll ? effectiveUsable : line.dispatchNowQuantity}
+                          onChange={val =>
+                            updateDispatchNow(idx, { dispatchNowQuantity: val }, baseProducts)
+                          }
+                          min={0}
+                          max={effectiveUsable}
+                          decimalScale={2}
+                        />
+                        <span className="chip" style={{ fontSize: '0.74rem' }}>
+                          Se guardan{' '}
+                          <b>
+                            {round2(
+                              Math.max(
+                                0,
+                                effectiveUsable -
+                                  (line.dispatchNowAll ? effectiveUsable : line.dispatchNowQuantity)
+                              )
+                            ).toLocaleString('es-BO')}
+                          </b>{' '}
+                          {unitLabel} en stock
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
 
-          <button
-            type="button"
-            className="sec"
-            style={{ marginTop: '0.75rem', fontSize: '0.85rem' }}
-            onClick={handleAddLine}
-          >
-            <IconPlus size={15} />
-            <span>Agregar otro producto</span>
-          </button>
+          <div style={{ marginTop: '0.9rem', paddingTop: '0.85rem', borderTop: '1px solid var(--bd)' }}>
+            <label htmlFor={notesId} style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.25rem' }}>
+              Motivo de merma (opcional)
+            </label>
+            <input
+              id={notesId}
+              type="text"
+              value={notes}
+              onChange={e => setNotes(e.target.value)}
+              placeholder="Ej. Se quemaron algunas unidades, rotura al desmoldar..."
+              style={{ width: '100%' }}
+            />
+          </div>
         </section>
 
         {/* Columna derecha: Descuento automático en vivo */}
@@ -783,54 +747,34 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
             <label htmlFor={filterDateId} className="m" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
               Fecha:
             </label>
-            <input
+            <DateInput
               id={filterDateId}
-              type="date"
               value={filterDate}
-              onChange={e => {
-                setFilterDate(e.target.value);
+              onChange={nextDate => {
+                setFilterDate(nextDate);
                 setPage(1);
               }}
-              style={{ padding: '0.35rem 0.6rem', fontSize: '0.84rem' }}
+              style={{ inlineSize: '155px' }}
+              inputStyle={{ padding: '0.35rem 2.2rem 0.35rem 0.6rem', fontSize: '0.84rem' }}
             />
             <button
               type="button"
               className="sec"
               style={{ fontSize: '0.8rem', padding: '0.35rem 0.65rem', minBlockSize: '32px' }}
               onClick={() => {
-                setFilterDate(toUTCDateStr());
+                setFilterDate(toLocalDateStr());
                 setPage(1);
               }}
             >
               Hoy
             </button>
-            <label htmlFor={filterOutcomeId} className="m" style={{ fontSize: '0.8rem', fontWeight: 600, marginLeft: '0.25rem' }}>
-              Resultado:
-            </label>
-            <select
-              id={filterOutcomeId}
-              value={filterOutcome}
-              onChange={e => {
-                setFilterOutcome(e.target.value);
-                setPage(1);
-              }}
-              style={{ padding: '0.35rem 0.6rem', fontSize: '0.84rem' }}
-            >
-              <option value="">Todos los resultados</option>
-              {BAKE_OUTCOME_OPTIONS.map(opt => (
-                <option key={opt} value={opt}>
-                  {getOutcomeEmoji(opt)} {opt}
-                </option>
-              ))}
-            </select>
-            {(filterDate || filterOutcome) && (
+            {filterDate && (
               <button
                 type="button"
                 className="sec"
                 style={{ fontSize: '0.8rem', padding: '0.35rem 0.65rem', minBlockSize: '32px' }}
                 onClick={() => {
                   setFilterDate('');
-                  setFilterOutcome('');
                   setPage(1);
                 }}
               >
@@ -848,13 +792,13 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
         ) : dailyDays.length === 0 ? (
           <div className="empty-state">
             <p style={{ margin: '0 0 0.35rem', fontWeight: 600, color: 'var(--fg)' }}>
-              {filterDate || filterOutcome
-                ? 'No hay tandas que coincidan con los filtros seleccionados'
+              {filterDate
+                ? 'No hay tandas que coincidan con la fecha seleccionada'
                 : 'Aún no hay producción horneada registrada'}
             </p>
             <p className="m" style={{ margin: 0, fontSize: '0.85rem' }}>
-              {filterDate || filterOutcome
-                ? 'Prueba eligiendo otra fecha, otro resultado o limpiando los filtros.'
+              {filterDate
+                ? 'Prueba eligiendo otra fecha o limpiando el filtro.'
                 : 'Registra tu primera tanda en el formulario de arriba para comenzar el seguimiento.'}
             </p>
           </div>
@@ -872,11 +816,6 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                       <span className="chip" style={{ fontSize: '0.75rem', padding: '0.15rem 0.55rem' }}>
                         {day.ordersCount} tanda(s) · {day.totalRecipesBaked.toLocaleString('es-BO')} receta(s)
                       </span>
-                      {day.issueOrdersCount > 0 && (
-                        <span className="b u" style={{ fontSize: '0.74rem' }}>
-                          {day.issueOrdersCount} con novedad
-                        </span>
-                      )}
                     </div>
 
                     <button
@@ -944,7 +883,7 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                         Detalle de tandas registradas el {day.date.split('-').reverse().join('/')}:
                       </div>
                       {day.orders.map((o, i) => {
-                        const createdTime = formatUTCTime(o.createdAt);
+                        const createdTime = formatLocalTime(o.createdAt);
                         const authorLabel = o.createdByName
                           ? `${o.createdByName}${o.createdByUsername ? ` (@${o.createdByUsername})` : ''}`
                           : 'Sistema';
@@ -954,13 +893,10 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                             <div style={{ fontSize: '0.84rem', flex: '1 1 280px' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
                                 <b>Tanda #{day.orders.length - i}</b>
-                                <span className={getOutcomeBadgeClass(o.outcome)}>
-                                  {getOutcomeEmoji(o.outcome)} {o.outcome}
-                                </span>
                                 <span className="m" style={{ fontSize: '0.76rem' }}>
                                   👤 {authorLabel} · {createdTime}
                                 </span>
-                                {o.notes && <span className="m">· {o.notes}</span>}
+                                {o.notes && <span className="m">· Motivo de merma: {o.notes}</span>}
                               </div>
 
                               <div className="m" style={{ fontSize: '0.785rem', marginTop: '0.25rem' }}>
@@ -974,20 +910,6 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
                                   })
                                   .join(', ')}
                               </div>
-
-                              {o.tags && o.tags.length > 0 && (
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', marginTop: '0.35rem' }}>
-                                  {o.tags.map(tag => (
-                                    <span
-                                      key={tag}
-                                      className="chip"
-                                      style={{ fontSize: '0.72rem', padding: '0.1rem 0.5rem' }}
-                                    >
-                                      {tag}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
                             </div>
 
                             {canUndo && (
@@ -1037,6 +959,8 @@ export const DailyOrderView: React.FC<DailyOrderViewProps> = ({ onOrderProcessed
           onConfirm={confirmUndoOrder}
           onClose={() => setOrderToUndo(null)}
         />
+      )}
+        </>
       )}
     </div>
   );
