@@ -230,7 +230,7 @@ export class DispatchesService {
   }
 
   public async createDispatch(dto: CreateDispatchOrderDTO): Promise<DispatchOrderDetail> {
-    const products = await recipesService.getAllProducts();
+    const products = await recipesService.getProductsByIds(dto.items.map(i => i.productId));
     const prodMap = new Map(products.map(p => [p.id, p]));
 
     const directStoredNeeded = new Map<string, number>();
@@ -709,20 +709,25 @@ export class DispatchesService {
     const prisma = getPrisma();
 
     if (prisma) {
-      const dispatch = await prisma.dispatchOrder.findUnique({
-        where: { id: dispatchId },
-        include: { consumptions: true }
-      });
-
-      if (!dispatch) return false;
-
-      if (dispatch.sourceProductionOrderId) {
-        throw new Error(
-          'Este despacho se generó automáticamente desde una tanda de producción. Anula la tanda de producción para revertirlo.'
+      return prisma.$transaction(async tx => {
+        const lockedDispatch = await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT id FROM dispatch_orders WHERE id = ${dispatchId} FOR UPDATE`
         );
-      }
+        if (lockedDispatch.length === 0) return false;
 
-      await prisma.$transaction(async tx => {
+        const dispatch = await tx.dispatchOrder.findUnique({
+          where: { id: dispatchId },
+          include: { consumptions: true }
+        });
+
+        if (!dispatch) return false;
+
+        if (dispatch.sourceProductionOrderId) {
+          throw new Error(
+            'Este despacho se generó automáticamente desde una tanda de producción. Anula la tanda de producción para revertirlo.'
+          );
+        }
+
         const itemsToLock: string[] = [];
         const storedToLock: string[] = [];
         for (const c of dispatch.consumptions) {
@@ -787,9 +792,9 @@ export class DispatchesService {
         await tx.dispatchOrder.delete({
           where: { id: dispatchId }
         });
-      });
 
-      return true;
+        return true;
+      });
     }
 
     const dispatch = productsMemoryStore.memoryDispatches.get(dispatchId);

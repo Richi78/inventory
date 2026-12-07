@@ -33,9 +33,6 @@ export const StoredStockView: React.FC = () => {
   const fetchStoredStock = useStoredStockStore(state => state.fetchStoredStock);
   const adjustStoredStock = useStoredStockStore(state => state.adjustStoredStock);
 
-  const productsLoaded = useProductsStore(state => state.loaded);
-  const fetchProducts = useProductsStore(state => state.fetchProducts);
-
   const [query, setQuery] = useState('');
   const [stockFilter, setStockFilter] = useState<StockFilter>('all');
   const [page, setPage] = useState(1);
@@ -63,10 +60,7 @@ export const StoredStockView: React.FC = () => {
     if (!loaded) {
       void fetchStoredStock();
     }
-    if (!productsLoaded) {
-      void fetchProducts();
-    }
-  }, [loaded, fetchStoredStock, productsLoaded, fetchProducts]);
+  }, [loaded, fetchStoredStock]);
 
   const handleRefresh = async () => {
     setRefreshing(true);

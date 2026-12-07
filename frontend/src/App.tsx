@@ -4,11 +4,8 @@ import { AuthProvider } from './context/AuthContext.js';
 import { useAuth } from './context/useAuth.js';
 import { Navbar } from './components/Navbar.js';
 import { LoginView } from './components/LoginView.js';
+import { ChangePasswordView } from './components/ChangePasswordView.js';
 import { PastryLoading } from './components/PastryLoading.js';
-
-const ChangePasswordView = lazy(() =>
-  import('./components/ChangePasswordView.js').then(m => ({ default: m.ChangePasswordView }))
-);
 const InventoryView = lazy(() =>
   import('./components/InventoryView.js').then(m => ({ default: m.InventoryView }))
 );
@@ -98,15 +95,16 @@ function MainApp() {
   }, [isAuthenticated, activeUserId]);
 
   // Precargar inventario y stock almacenado una sola vez por sesión según permisos
+  const mustChangePassword = Boolean(user?.mustChangePassword);
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || mustChangePassword) return;
     if (canViewInventory || canManageProducts) {
       void useInventoryStore.getState().fetchItems();
     }
     if (canViewInventory || canViewProducts || canManageProducts) {
       void useStoredStockStore.getState().fetchStoredStock();
     }
-  }, [isAuthenticated, canViewInventory, canViewProducts, canManageProducts, activeUserId]);
+  }, [isAuthenticated, mustChangePassword, canViewInventory, canViewProducts, canManageProducts, activeUserId]);
 
   if (authLoading) {
     return (

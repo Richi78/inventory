@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useId, useMemo } from 'react';
 import {
   type OrderCalculationResult,
   type DailyOrderSummary
@@ -38,6 +38,8 @@ export const DailyOrderView: React.FC = () => {
   const canUndo = hasPermission('orders:undo');
   const canViewInventory = hasPermission('inventory:view');
   const canViewProducts = hasPermission('products:view');
+  const canManageProducts = hasPermission('products:manage');
+  const canRefreshStoredStock = canViewInventory || canViewProducts || canManageProducts;
   const canViewOrders = hasPermission('orders:view');
   const canViewDispatches = hasPermission('dispatch:view');
   const canDispatchCreate = hasPermission('dispatch:create');
@@ -103,29 +105,11 @@ export const DailyOrderView: React.FC = () => {
   const [rawCalculation, setRawCalculation] = useState<OrderCalculationResult | null>(null);
   const [calculating, setCalculating] = useState(false);
   const [calcVersion, setCalcVersion] = useState(0);
+  const [summaryRefreshTick, setSummaryRefreshTick] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const displayError = error || productsError;
-
-  const fetchDailySummary = useCallback(async () => {
-    try {
-      setLoadingDays(true);
-      const res = await api.orders.getDailySummary({
-        page,
-        limit: pageSize,
-        date: filterDate || undefined
-      });
-      setDailyDays(res.days);
-      setTotalDays(res.pagination.totalDays);
-      setTotalPages(res.pagination.totalPages);
-      setTotalOrders(res.pagination.totalOrders);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al cargar resumen por día');
-    } finally {
-      setLoadingDays(false);
-    }
-  }, [page, pageSize, filterDate]);
 
   useEffect(() => {
     if (canViewProducts || canViewOrders) {
@@ -141,6 +125,7 @@ export const DailyOrderView: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
+    setLoadingDays(true);
     api.orders
       .getDailySummary({
         page,
@@ -153,6 +138,9 @@ export const DailyOrderView: React.FC = () => {
         setTotalDays(res.pagination.totalDays);
         setTotalPages(res.pagination.totalPages);
         setTotalOrders(res.pagination.totalOrders);
+        if (res.pagination.page !== page) {
+          setPage(res.pagination.page);
+        }
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -167,7 +155,7 @@ export const DailyOrderView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [page, pageSize, filterDate]);
+  }, [page, pageSize, filterDate, summaryRefreshTick]);
 
   // Clave solo con producto y porción para no recalcular insumos al editar la cantidad aprovechable
   const calculationInputKey = useMemo(
@@ -284,10 +272,12 @@ export const DailyOrderView: React.FC = () => {
       resetAfterSubmit(baseProducts);
       setCalcVersion(v => v + 1);
       setPage(1);
-      await fetchDailySummary();
+      setSummaryRefreshTick(t => t + 1);
       void fetchProducts({ force: true });
       if (canViewInventory) {
         void fetchInventoryItems({ force: true });
+      }
+      if (canRefreshStoredStock) {
         void fetchStoredStock({ force: true });
       }
     } catch (err: unknown) {
@@ -302,10 +292,12 @@ export const DailyOrderView: React.FC = () => {
     await api.orders.undo(orderToUndo.id);
     setSuccessMessage(`Tanda del ${orderToUndo.date.split('-').reverse().join('/')} anulada y stock devuelto al inventario.`);
     setCalcVersion(v => v + 1);
-    await fetchDailySummary();
+    setSummaryRefreshTick(t => t + 1);
     void fetchProducts({ force: true });
     if (canViewInventory) {
       void fetchInventoryItems({ force: true });
+    }
+    if (canRefreshStoredStock) {
       void fetchStoredStock({ force: true });
     }
   };

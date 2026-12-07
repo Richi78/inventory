@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import type {
   ProductType,
   IngredientSource,
@@ -28,6 +29,7 @@ import type {
 import { inventoryService } from './inventory.service.js';
 import { getPrisma } from '../db/index.js';
 import { productsMemoryStore, round2, type MemoryProduct } from './productsStore.shared.js';
+import { AppError } from '../utils/AppError.js';
 
 export class RecipesService {
   private validateNoCircularIngredients(
@@ -248,49 +250,57 @@ export class RecipesService {
     const sellableDirectly = type === 'base' ? dto.sellableDirectly ?? true : false;
 
     if (prisma) {
-      const created = await prisma.$transaction(async tx => {
-        const prod = await tx.product.create({
-          data: {
-            name: dto.name.trim(),
-            type,
-            sellableDirectly,
-            yieldQuantity: dto.yieldQuantity,
-            yieldUnit: dto.yieldUnit.trim(),
-            ingredients: {
-              create: dto.ingredients.map(ing => ({
-                itemId: ing.itemId ?? null,
-                storedStockId: ing.storedStockId ?? null,
-                quantity: ing.quantity
-              }))
-            }
-          }
-        });
-
-        if (type === 'base') {
-          await tx.storedStock.create({
+      let created: any;
+      try {
+        created = await prisma.$transaction(async tx => {
+          const prod = await tx.product.create({
             data: {
-              productId: prod.id,
-              quantity: 0,
-              unit: dto.yieldUnit.trim()
+              name: dto.name.trim(),
+              type,
+              sellableDirectly,
+              yieldQuantity: dto.yieldQuantity,
+              yieldUnit: dto.yieldUnit.trim(),
+              ingredients: {
+                create: dto.ingredients.map(ing => ({
+                  itemId: ing.itemId ?? null,
+                  storedStockId: ing.storedStockId ?? null,
+                  quantity: ing.quantity
+                }))
+              }
             }
           });
-        }
 
-        return tx.product.findUnique({
-          where: { id: prod.id },
-          include: {
-            storedStock: true,
-            ingredients: {
-              include: {
-                item: true,
-                storedStock: {
-                  include: { product: { select: { name: true } } }
+          if (type === 'base') {
+            await tx.storedStock.create({
+              data: {
+                productId: prod.id,
+                quantity: 0,
+                unit: dto.yieldUnit.trim()
+              }
+            });
+          }
+
+          return tx.product.findUnique({
+            where: { id: prod.id },
+            include: {
+              storedStock: true,
+              ingredients: {
+                include: {
+                  item: true,
+                  storedStock: {
+                    include: { product: { select: { name: true } } }
+                  }
                 }
               }
             }
-          }
+          });
         });
-      });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+          throw new AppError('Uno o más insumos o elaborados seleccionados no existen.', 400);
+        }
+        throw error;
+      }
 
       return this.mapPrismaProduct(created);
     }
@@ -419,6 +429,11 @@ export class RecipesService {
           where: { id },
           data: updateData
         });
+      }).catch(error => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+          throw new AppError('Uno o más insumos o elaborados seleccionados no existen.', 400);
+        }
+        throw error;
       });
 
       return this.getProductById(id);
@@ -532,13 +547,28 @@ export class RecipesService {
         }
       }
 
-      await prisma.$transaction(async tx => {
-        if (existing.storedStock) {
-          await tx.storedStock.delete({ where: { id: existing.storedStock.id } });
+      try {
+        await prisma.$transaction(async tx => {
+          if (existing.storedStock) {
+            await tx.storedStock.delete({ where: { id: existing.storedStock.id } });
+          }
+          await tx.product.delete({ where: { id } });
+        });
+        return true;
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError) {
+          if (error.code === 'P2025') {
+            return false;
+          }
+          if (error.code === 'P2003') {
+            throw new AppError(
+              `No se puede eliminar '${existing.name}' porque está siendo utilizada en otras recetas o registros históricos.`,
+              400
+            );
+          }
         }
-        await tx.product.delete({ where: { id } });
-      });
-      return true;
+        throw error;
+      }
     }
 
     const existingMem = productsMemoryStore.memoryProducts.get(id);

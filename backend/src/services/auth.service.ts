@@ -453,12 +453,12 @@ class AuthService {
       });
 
       if (!user) {
-        throw new Error('Credenciales inválidas (usuario no encontrado)');
+        throw new Error('Credenciales inválidas');
       }
 
       const isValid = await bcrypt.compare(dto.password, user.passwordHash);
       if (!isValid) {
-        throw new Error('Credenciales inválidas (contraseña incorrecta)');
+        throw new Error('Credenciales inválidas');
       }
 
       const isUserAdmin =
@@ -491,12 +491,12 @@ class AuthService {
     );
 
     if (!user) {
-      throw new Error('Credenciales inválidas (usuario no encontrado)');
+      throw new Error('Credenciales inválidas');
     }
 
     const isValid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!isValid) {
-      throw new Error('Credenciales inválidas (contraseña incorrecta)');
+      throw new Error('Credenciales inválidas');
     }
 
     const matchedRoles = user.roleIds.map(rid => this.memoryRoles.get(rid)).filter(Boolean) as RoleDTO[];

@@ -10,6 +10,7 @@ import {
 import { seedItems } from '../data/seedItems.js';
 import { getPrisma, isDatabaseConfigured } from '../db/index.js';
 import { AppError } from '../utils/AppError.js';
+import { round2 } from './productsStore.shared.js';
 
 class InventoryService {
   private memoryItems: Map<string, InventoryItem> = new Map();
@@ -223,14 +224,15 @@ class InventoryService {
         `;
         if (locked.length === 0) return null;
 
-        const prevQuantity = locked[0].quantity;
+        const prevQuantity = round2(locked[0].quantity);
+        const amount = round2(Math.max(0, dto.amount));
         let newQuantity = prevQuantity;
         if (dto.type === 'in') {
-          newQuantity += Math.max(0, dto.amount);
+          newQuantity = round2(prevQuantity + amount);
         } else if (dto.type === 'out') {
-          newQuantity = Math.max(0, newQuantity - Math.max(0, dto.amount));
+          newQuantity = round2(Math.max(0, prevQuantity - amount));
         } else if (dto.type === 'set') {
-          newQuantity = Math.max(0, dto.amount);
+          newQuantity = amount;
         }
 
         const saved = await tx.item.update({
@@ -242,7 +244,7 @@ class InventoryService {
           data: {
             itemId: id,
             type: dto.type,
-            amount: dto.amount,
+            amount,
             previousQuantity: prevQuantity,
             newQuantity,
             reason: dto.reason || null
@@ -260,14 +262,15 @@ class InventoryService {
     const existing = this.memoryItems.get(id);
     if (!existing) return undefined;
 
-    let newQuantity = existing.quantity;
+    const amount = round2(Math.max(0, dto.amount));
+    let newQuantity = round2(existing.quantity);
 
     if (dto.type === 'in') {
-      newQuantity += Math.max(0, dto.amount);
+      newQuantity = round2(newQuantity + amount);
     } else if (dto.type === 'out') {
-      newQuantity = Math.max(0, newQuantity - Math.max(0, dto.amount));
+      newQuantity = round2(Math.max(0, newQuantity - amount));
     } else if (dto.type === 'set') {
-      newQuantity = Math.max(0, dto.amount);
+      newQuantity = amount;
     }
 
     const updated: InventoryItem = {

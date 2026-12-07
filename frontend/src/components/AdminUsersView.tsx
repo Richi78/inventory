@@ -282,14 +282,20 @@ export const AdminUsersView: React.FC = () => {
                   type="search"
                   aria-label="Buscar usuario por nombre, username, correo o rol"
                   value={search}
-                  onChange={e => setSearch(e.target.value)}
+                  onChange={e => {
+                    setSearch(e.target.value);
+                    setUserPage(1);
+                  }}
                   placeholder="Buscar por nombre, @usuario, correo o rol…"
                 />
                 {search && (
                   <button
                     type="button"
                     className="password-toggle-btn"
-                    onClick={() => setSearch('')}
+                    onClick={() => {
+                      setSearch('');
+                      setUserPage(1);
+                    }}
                     aria-label="Limpiar búsqueda"
                   >
                     <IconClose size={14} />

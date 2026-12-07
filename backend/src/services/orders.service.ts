@@ -132,7 +132,7 @@ export class OrdersService {
     dto: CreateProductionOrderDTO,
     options?: { canDispatch?: boolean }
   ): Promise<ProductionOrderDetail> {
-    const products = await recipesService.getAllProducts();
+    const products = await recipesService.getProductsByIds(dto.items.map(i => i.productId));
     const prodMap = new Map(products.map(p => [p.id, p]));
 
     const normalizedLines = dto.items.map(line => {
@@ -153,7 +153,7 @@ export class OrdersService {
 
       if (dispatchNow > 0) {
         if (!options?.canDispatch) {
-          throw new Error('No tienes permiso (dispatch:create) para despachar productos en el momento.');
+          throw new AppError('No tienes permiso (dispatch:create) para despachar productos en el momento.', 403);
         }
         if (!product.sellableDirectly) {
           throw new Error(`El producto '${product.name}' es una base interna y no se despacha directamente.`);
@@ -1186,26 +1186,31 @@ export class OrdersService {
     const prisma = getPrisma();
 
     if (prisma) {
-      const order = await prisma.productionOrder.findUnique({
-        where: { id: orderId },
-        include: {
-          items: { include: { product: { include: { storedStock: true } } } },
-          consumptions: true,
-          linkedDispatches: true
-        }
-      });
-
-      if (!order) return false;
-
-      if (order.linkedDispatches.length > 0 && options?.canUndoDispatch === false) {
-        throw new AppError(
-          'Esta tanda incluye un despacho inmediato; necesitas el permiso dispatch:undo para anularla.',
-          403
-        );
-      }
-
       // Devolver los insumos/bases consumidas y revertir el stock almacenado producido en una transacción
-      await prisma.$transaction(async tx => {
+      return prisma.$transaction(async tx => {
+        const lockedOrder = await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT id FROM production_orders WHERE id = ${orderId} FOR UPDATE`
+        );
+        if (lockedOrder.length === 0) return false;
+
+        const order = await tx.productionOrder.findUnique({
+          where: { id: orderId },
+          include: {
+            items: { include: { product: { include: { storedStock: true } } } },
+            consumptions: true,
+            linkedDispatches: true
+          }
+        });
+
+        if (!order) return false;
+
+        if (order.linkedDispatches.length > 0 && options?.canUndoDispatch === false) {
+          throw new AppError(
+            'Esta tanda incluye un despacho inmediato; necesitas el permiso dispatch:undo para anularla.',
+            403
+          );
+        }
+
         const storedToLock: string[] = [];
         const itemsToLock: string[] = [];
         for (const c of order.consumptions) {
@@ -1222,14 +1227,26 @@ export class OrdersService {
           lockStockRows(tx, 'stored_stock', storedToLock)
         ]);
 
-        // Verificar antes de revertir que el stock producido no haya sido ya despachado/retirado
+        // Agregar por storedStockId para validar correctamente incluso si hay líneas duplicadas del mismo producto
+        const requiredStoredRevert = new Map<string, { total: number; productName: string }>();
         for (const it of order.items) {
           const ssId = it.product.storedStock?.id;
-          if (it.storedQuantity > 0 && ssId && lockedStored.has(ssId)) {
+          if (it.storedQuantity > 0 && ssId) {
+            const prev = requiredStoredRevert.get(ssId);
+            requiredStoredRevert.set(ssId, {
+              total: round2((prev?.total ?? 0) + it.storedQuantity),
+              productName: it.product.name
+            });
+          }
+        }
+
+        // Verificar antes de revertir que el stock producido no haya sido ya despachado/retirado
+        for (const [ssId, entry] of requiredStoredRevert.entries()) {
+          if (lockedStored.has(ssId)) {
             const available = lockedStored.get(ssId)!;
-            if (available + 0.0001 < it.storedQuantity) {
+            if (available + 0.0001 < entry.total) {
               throw new AppError(
-                `No se puede anular la tanda porque parte del stock producido de '${it.product.name}' ya fue despachado o retirado (disponible: ${round2(available)}, requerido para revertir: ${round2(it.storedQuantity)}). Anula primero los despachos relacionados.`,
+                `No se puede anular la tanda porque parte del stock producido de '${entry.productName}' ya fue despachado o retirado (disponible: ${round2(available)}, requerido para revertir: ${round2(entry.total)}). Anula primero los despachos relacionados.`,
                 400
               );
             }
@@ -1314,9 +1331,9 @@ export class OrdersService {
         await tx.productionOrder.delete({
           where: { id: orderId }
         });
-      });
 
-      return true;
+        return true;
+      });
     }
 
     // Fallback en memoria
@@ -1333,17 +1350,25 @@ export class OrdersService {
       );
     }
 
+    const requiredStoredRevertMem = new Map<string, { total: number; productName: string }>();
     for (const it of order.items) {
       const prod = productsMemoryStore.memoryProducts.get(it.productId);
       if (it.storedQuantity > 0 && prod?.storedStockId) {
-        const ss = productsMemoryStore.memoryStoredStock.get(prod.storedStockId);
-        const available = ss ? ss.quantity : 0;
-        if (available + 0.0001 < it.storedQuantity) {
-          throw new AppError(
-            `No se puede anular la tanda porque parte del stock producido de '${it.productName}' ya fue despachado o retirado.`,
-            400
-          );
-        }
+        const prev = requiredStoredRevertMem.get(prod.storedStockId);
+        requiredStoredRevertMem.set(prod.storedStockId, {
+          total: round2((prev?.total ?? 0) + it.storedQuantity),
+          productName: it.productName
+        });
+      }
+    }
+    for (const [ssId, entry] of requiredStoredRevertMem.entries()) {
+      const ss = productsMemoryStore.memoryStoredStock.get(ssId);
+      const available = ss ? ss.quantity : 0;
+      if (available + 0.0001 < entry.total) {
+        throw new AppError(
+          `No se puede anular la tanda porque parte del stock producido de '${entry.productName}' ya fue despachado o retirado.`,
+          400
+        );
       }
     }
 

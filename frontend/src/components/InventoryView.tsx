@@ -181,7 +181,10 @@ export const InventoryView: React.FC = () => {
         <button
           type="button"
           className={`kpi-card ${statusFilter === '' ? 'active' : ''}`}
-          onClick={() => setStatusFilter('')}
+          onClick={() => {
+            setStatusFilter('');
+            setGroupPages({});
+          }}
           aria-pressed={statusFilter === ''}
         >
           <span className="kpi-label">Total de insumos</span>
@@ -192,7 +195,10 @@ export const InventoryView: React.FC = () => {
         <button
           type="button"
           className={`kpi-card ${statusFilter === 'urgente' ? 'active' : ''}`}
-          onClick={() => setStatusFilter(statusFilter === 'urgente' ? '' : 'urgente')}
+          onClick={() => {
+            setStatusFilter(statusFilter === 'urgente' ? '' : 'urgente');
+            setGroupPages({});
+          }}
           aria-pressed={statusFilter === 'urgente'}
         >
           <span className="kpi-label" style={{ color: 'var(--rf)' }}>Stock Urgente</span>
@@ -203,7 +209,10 @@ export const InventoryView: React.FC = () => {
         <button
           type="button"
           className={`kpi-card ${statusFilter === 'suficiente' ? 'active' : ''}`}
-          onClick={() => setStatusFilter(statusFilter === 'suficiente' ? '' : 'suficiente')}
+          onClick={() => {
+            setStatusFilter(statusFilter === 'suficiente' ? '' : 'suficiente');
+            setGroupPages({});
+          }}
           aria-pressed={statusFilter === 'suficiente'}
         >
           <span className="kpi-label" style={{ color: 'var(--af)' }}>Stock Suficiente</span>
@@ -214,7 +223,10 @@ export const InventoryView: React.FC = () => {
         <button
           type="button"
           className={`kpi-card ${statusFilter === 'abastecido' ? 'active' : ''}`}
-          onClick={() => setStatusFilter(statusFilter === 'abastecido' ? '' : 'abastecido')}
+          onClick={() => {
+            setStatusFilter(statusFilter === 'abastecido' ? '' : 'abastecido');
+            setGroupPages({});
+          }}
           aria-pressed={statusFilter === 'abastecido'}
         >
           <span className="kpi-label" style={{ color: 'var(--gf)' }}>Abastecido</span>
@@ -235,13 +247,19 @@ export const InventoryView: React.FC = () => {
               aria-label="Buscar insumo o categoría"
               placeholder="Buscar insumo o categoría…"
               value={query}
-              onChange={e => setQuery(e.target.value)}
+              onChange={e => {
+                setQuery(e.target.value);
+                setGroupPages({});
+              }}
             />
             {query && (
               <button
                 type="button"
                 className="password-toggle-btn"
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setQuery('');
+                  setGroupPages({});
+                }}
                 aria-label="Limpiar búsqueda"
                 title="Limpiar búsqueda"
               >

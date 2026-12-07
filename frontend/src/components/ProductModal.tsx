@@ -127,6 +127,13 @@ export const ProductModal: React.FC<ProductModalProps> = ({
       updated[index] = { ...updated[index], [field]: value };
       return updated;
     });
+    setErrors(prev => {
+      const next = { ...prev };
+      delete next[`ingredients.${index}.itemId`];
+      delete next[`ingredients.${index}.storedStockId`];
+      delete next[`ingredients.${index}.quantity`];
+      return next;
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -292,6 +299,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 const selectedUnit = ing.key.startsWith('stored:')
                   ? selectableStoredStock.find(st => st.id === ing.key.slice(7))?.unit
                   : inventoryItems.find(i => i.id === ing.key.slice(5))?.unit;
+                const rowKeyError =
+                  errors[`ingredients.${idx}.itemId`] || errors[`ingredients.${idx}.storedStockId`];
+                const rowQtyError = errors[`ingredients.${idx}.quantity`];
+                const rowError = rowKeyError || rowQtyError;
+
                 return (
                   <div
                     key={idx}
@@ -303,7 +315,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                       padding: '0.45rem 0.5rem',
                       borderRadius: 'var(--radius-sm)',
                       background: 'var(--bg-subtle)',
-                      border: '1px solid var(--bd)'
+                      border: rowError ? '1px solid var(--rf)' : '1px solid var(--bd)'
                     }}
                   >
                     <SearchableSelect
@@ -317,6 +329,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
 
                     <NumericInput
                       aria-label={`Cantidad ingrediente ${idx + 1}`}
+                      className={rowQtyError ? 'input-error' : undefined}
                       style={{ width: '92px', marginTop: 0 }}
                       value={ing.quantity}
                       onChange={val => handleIngredientChange(idx, 'quantity', val)}
@@ -336,6 +349,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     >
                       <IconTrash size={14} />
                     </button>
+
+                    {rowError && (
+                      <span className="field-error" style={{ width: '100%', marginTop: 0 }}>
+                        {rowError}
+                      </span>
+                    )}
                   </div>
                 );
               })}
