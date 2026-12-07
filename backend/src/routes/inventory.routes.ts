@@ -9,10 +9,10 @@ const router = Router();
 // Todas las rutas de inventario requieren autenticación
 router.use(authenticateToken);
 
-// 1. Ver inventario: Requiere permiso 'inventory:view'
+// 1. Ver inventario: Requiere permiso 'inventory:view' o 'products:manage' (para seleccionar insumos en recetas)
 router.get(
   '/',
-  requirePermission('inventory:view'),
+  requirePermission('inventory:view', 'products:manage'),
   (req, res, next) => inventoryController.getAll(req, res, next)
 );
 

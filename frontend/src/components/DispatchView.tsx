@@ -32,6 +32,8 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
   const canCreate = hasPermission('dispatch:create');
   const canUndo = hasPermission('dispatch:undo');
   const canViewInventory = hasPermission('inventory:view');
+  const canViewProducts = hasPermission('products:view');
+  const canViewDispatches = hasPermission('dispatch:view');
 
   const dateId = useId();
   const referenceId = useId();
@@ -118,8 +120,10 @@ export const DispatchView: React.FC<DispatchViewProps> = ({ embedded = false }) 
   }, [page, pageSize, filterDate]);
 
   useEffect(() => {
-    void fetchProducts();
-  }, [fetchProducts]);
+    if (canViewProducts || canViewDispatches) {
+      void fetchProducts();
+    }
+  }, [fetchProducts, canViewProducts, canViewDispatches]);
 
   useEffect(() => {
     if (dispatchableProducts.length > 0) {

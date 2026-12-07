@@ -129,5 +129,20 @@ export const seedUsers: User[] = [
     permissions: [...DEFAULT_USER_PERMISSIONS],
     createdAt: now,
     updatedAt: now
+  },
+  // Usuario admin de pruebas (contraseña: Password123!)
+  {
+    id: '01950000-0000-7000-8000-000000000206',
+    name: 'Admin Pruebas',
+    email: 'admin.test@celiciosa.com',
+    username: 'admin',
+    passwordHash: '$2b$10$.k6Oq4r0Cw62rfApZcGQPuZyoRO5/I1lnAqtjgzq1ieApbX3xZnna',
+    mustChangePassword: false,
+    role: 'admin',
+    roleIds: [SEED_ROLE_IDS.admin],
+    roleNames: ['Administrador'],
+    permissions: [...ALL_ADMIN_PERMISSIONS],
+    createdAt: now,
+    updatedAt: now
   }
 ];

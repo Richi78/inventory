@@ -37,6 +37,8 @@ export const DailyOrderView: React.FC = () => {
   const canCreate = hasPermission('orders:create');
   const canUndo = hasPermission('orders:undo');
   const canViewInventory = hasPermission('inventory:view');
+  const canViewProducts = hasPermission('products:view');
+  const canViewOrders = hasPermission('orders:view');
   const canViewDispatches = hasPermission('dispatch:view');
   const canDispatchCreate = hasPermission('dispatch:create');
 
@@ -126,8 +128,10 @@ export const DailyOrderView: React.FC = () => {
   }, [page, pageSize, filterDate]);
 
   useEffect(() => {
-    void fetchProducts();
-  }, [fetchProducts]);
+    if (canViewProducts || canViewOrders) {
+      void fetchProducts();
+    }
+  }, [fetchProducts, canViewProducts, canViewOrders]);
 
   useEffect(() => {
     if (baseProducts.length > 0) {

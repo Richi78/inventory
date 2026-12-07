@@ -8,10 +8,10 @@ const router = Router();
 
 router.use(authenticateToken);
 
-// Ver productos/recetas: Requiere 'products:view'
+// Ver productos/recetas: Requiere 'products:view', 'orders:view' o 'dispatch:view'
 router.get(
   '/',
-  requirePermission('products:view'),
+  requirePermission('products:view', 'orders:view', 'dispatch:view'),
   (req, res, next) => productsController.getAllProducts(req, res, next)
 );
 

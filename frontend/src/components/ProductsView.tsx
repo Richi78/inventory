@@ -25,6 +25,8 @@ import {
 export const ProductsView: React.FC = () => {
   const { hasPermission } = useAuth();
   const canManage = hasPermission('products:manage');
+  const canViewStoredStock =
+    hasPermission('inventory:view') || hasPermission('products:view') || canManage;
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get('q') ?? '';
 
@@ -67,10 +69,10 @@ export const ProductsView: React.FC = () => {
 
   useEffect(() => {
     void fetchProducts();
-    if (!storedStockLoaded) {
+    if (canViewStoredStock && !storedStockLoaded) {
       void fetchStoredStock();
     }
-  }, [fetchProducts, storedStockLoaded, fetchStoredStock]);
+  }, [fetchProducts, canViewStoredStock, storedStockLoaded, fetchStoredStock]);
 
   const inventoryMap = useMemo(() => {
     const map = new Map<string, InventoryItem>();
@@ -123,7 +125,9 @@ export const ProductsView: React.FC = () => {
   const confirmDeleteProduct = async () => {
     if (!productToDelete) return;
     await deleteProduct(productToDelete.id);
-    void fetchStoredStock({ force: true });
+    if (canViewStoredStock) {
+      void fetchStoredStock({ force: true });
+    }
   };
 
   const handleSaveProduct = async (data: ProductFormData) => {
@@ -132,7 +136,9 @@ export const ProductsView: React.FC = () => {
     } else {
       await createProduct(data);
     }
-    void fetchStoredStock({ force: true });
+    if (canViewStoredStock) {
+      void fetchStoredStock({ force: true });
+    }
   };
 
   const currentSearch = searchParams.toString();

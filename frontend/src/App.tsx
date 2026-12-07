@@ -66,6 +66,7 @@ function MainApp() {
 
   const canViewInventory = hasPermission('inventory:view');
   const canViewProducts = hasPermission('products:view');
+  const canManageProducts = hasPermission('products:manage');
   const canViewOrders = hasPermission('orders:view');
   const canViewDispatches = hasPermission('dispatch:view');
   const canViewProduction = hasPermission('production:view');
@@ -96,13 +97,16 @@ function MainApp() {
     }
   }, [isAuthenticated, activeUserId]);
 
-  // Precargar inventario y stock almacenado una sola vez por sesión
+  // Precargar inventario y stock almacenado una sola vez por sesión según permisos
   useEffect(() => {
-    if (isAuthenticated && canViewInventory) {
+    if (!isAuthenticated) return;
+    if (canViewInventory || canManageProducts) {
       void useInventoryStore.getState().fetchItems();
+    }
+    if (canViewInventory || canViewProducts || canManageProducts) {
       void useStoredStockStore.getState().fetchStoredStock();
     }
-  }, [isAuthenticated, canViewInventory, activeUserId]);
+  }, [isAuthenticated, canViewInventory, canViewProducts, canManageProducts, activeUserId]);
 
   if (authLoading) {
     return (

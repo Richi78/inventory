@@ -8,10 +8,10 @@ const router = Router();
 
 router.use(authenticateToken);
 
-// Listar stock almacenado (productos elaborados): Requiere 'inventory:view'
+// Listar stock almacenado (productos elaborados): Requiere 'inventory:view', 'products:view' o 'products:manage'
 router.get(
   '/',
-  requirePermission('inventory:view'),
+  requirePermission('inventory:view', 'products:view', 'products:manage'),
   (req, res, next) => productsController.getAllStoredStock(req, res, next)
 );
 

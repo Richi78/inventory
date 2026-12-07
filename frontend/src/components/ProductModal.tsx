@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import type { ProductDetail, ProductType, InventoryItem, ProductFormData } from '../types/index.js';
+import { useAuth } from '../context/useAuth.js';
 import { useStoredStockStore } from '../stores/storedStockStore.js';
 import { productFormSchema } from '../validators/schemas.js';
 import { useModalBackdrop } from '../hooks/useModalBackdrop.js';
@@ -32,15 +33,21 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   const [yieldQuantity, setYieldQuantity] = useState<number>(product?.yieldQuantity || 1);
   const [yieldUnit, setYieldUnit] = useState(product?.yieldUnit || 'unidades');
 
+  const { hasPermission } = useAuth();
+  const canViewStoredStock =
+    hasPermission('inventory:view') ||
+    hasPermission('products:view') ||
+    hasPermission('products:manage');
+
   const storedStockItems = useStoredStockStore(state => state.items);
   const storedStockLoaded = useStoredStockStore(state => state.loaded);
   const fetchStoredStock = useStoredStockStore(state => state.fetchStoredStock);
 
   useEffect(() => {
-    if (!storedStockLoaded) {
+    if (canViewStoredStock && !storedStockLoaded) {
       void fetchStoredStock();
     }
-  }, [storedStockLoaded, fetchStoredStock]);
+  }, [canViewStoredStock, storedStockLoaded, fetchStoredStock]);
 
   const ownStoredStockId = product?.storedStockId;
   const selectableStoredStock = useMemo(

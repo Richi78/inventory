@@ -37,6 +37,8 @@ export const ProductDetailView: React.FC = () => {
   const location = useLocation();
   const { hasPermission } = useAuth();
   const canManage = hasPermission('products:manage');
+  const canViewStoredStock =
+    hasPermission('inventory:view') || hasPermission('products:view') || canManage;
 
   const inventoryItems = useInventoryStore(state => state.items);
   const storedStockItems = useStoredStockStore(state => state.items);
@@ -96,10 +98,10 @@ export const ProductDetailView: React.FC = () => {
   const loading = Boolean(id) && !product && loadedId !== id && !notFound;
 
   useEffect(() => {
-    if (!storedStockLoaded) {
+    if (canViewStoredStock && !storedStockLoaded) {
       void fetchStoredStock();
     }
-  }, [storedStockLoaded, fetchStoredStock]);
+  }, [canViewStoredStock, storedStockLoaded, fetchStoredStock]);
 
   const inventoryMap = useMemo(() => {
     const map = new Map<string, InventoryItem>();
@@ -159,13 +161,17 @@ export const ProductDetailView: React.FC = () => {
   const handleSaveProduct = async (data: ProductFormData) => {
     if (!product) return;
     await updateProduct(product.id, data);
-    void fetchStoredStock({ force: true });
+    if (canViewStoredStock) {
+      void fetchStoredStock({ force: true });
+    }
   };
 
   const handleConfirmDelete = async () => {
     if (!product) return;
     await deleteProduct(product.id);
-    void fetchStoredStock({ force: true });
+    if (canViewStoredStock) {
+      void fetchStoredStock({ force: true });
+    }
     navigate(backTo, { replace: true });
   };
 
