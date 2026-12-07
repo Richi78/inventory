@@ -25,6 +25,17 @@ const loginLimiter = rateLimit({
   }
 });
 
+const changePasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 10 : 100,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: 'Demasiados intentos de cambio de contraseña. Intenta nuevamente en unos minutos.'
+  }
+});
+
 // Iniciar sesión (protegido contra fuerza bruta)
 router.post('/login', loginLimiter, validateBody(loginSchema), (req, res, next) =>
   authController.login(req, res, next)
@@ -51,6 +62,7 @@ router.get('/me', authenticateToken, (req, res, next) => authController.me(req, 
 router.post(
   '/change-password',
   authenticateToken,
+  changePasswordLimiter,
   validateBody(changePasswordSchema),
   (req, res, next) => authController.changePassword(req, res, next)
 );

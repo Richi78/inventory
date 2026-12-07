@@ -2,6 +2,7 @@ import { Request, Response, NextFunction, CookieOptions } from 'express';
 import { authService } from '../services/auth.service.js';
 import { APP_PERMISSIONS } from '../types/auth.js';
 import { AUTH_COOKIE_NAME, extractRequestToken } from '../middleware/auth.js';
+import { handleControllerError } from '../utils/AppError.js';
 
 const AUTH_COOKIE_MAX_AGE_MS = 8 * 60 * 60 * 1000; // 8 horas (igual al TTL del JWT)
 
@@ -24,7 +25,7 @@ export class AuthController {
   // ==========================================
   // AUTENTICACIÓN
   // ==========================================
-  public async login(req: Request, res: Response, _next: NextFunction): Promise<void> {
+  public async login(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { identifier, email, username, password } = req.body;
       const loginIdentifier = identifier || email || username;
@@ -50,11 +51,8 @@ export class AuthController {
         message: 'Sesión iniciada con éxito',
         data: { user: result.user }
       });
-    } catch (error: any) {
-      res.status(401).json({
-        success: false,
-        error: error.message || 'Error al iniciar sesión'
-      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al iniciar sesión', 401);
     }
   }
 
@@ -85,13 +83,10 @@ export class AuthController {
       res.status(201).json({
         success: true,
         message: 'Usuario registrado correctamente',
-        data: result
+        data: { user: result.user }
       });
-    } catch (error: any) {
-      res.status(400).json({
-        success: false,
-        error: error.message || 'Error en el registro'
-      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error en el registro');
     }
   }
 
@@ -143,11 +138,8 @@ export class AuthController {
         message: `Rol '${created.name}' creado exitosamente`,
         data: created
       });
-    } catch (error: any) {
-      res.status(400).json({
-        success: false,
-        error: error.message || 'Error al crear el rol'
-      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al crear el rol');
     }
   }
 
@@ -160,11 +152,8 @@ export class AuthController {
         message: `Rol '${updated.name}' actualizado exitosamente`,
         data: updated
       });
-    } catch (error: any) {
-      res.status(400).json({
-        success: false,
-        error: error.message || 'Error al actualizar el rol'
-      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al actualizar el rol');
     }
   }
 
@@ -176,11 +165,8 @@ export class AuthController {
         success: true,
         message: 'Rol eliminado exitosamente'
       });
-    } catch (error: any) {
-      res.status(400).json({
-        success: false,
-        error: error.message || 'Error al eliminar el rol'
-      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al eliminar el rol');
     }
   }
 
@@ -220,11 +206,8 @@ export class AuthController {
         message: 'Usuario creado exitosamente desde el panel de administración',
         data: result.user
       });
-    } catch (error: any) {
-      res.status(400).json({
-        success: false,
-        error: error.message || 'Error al crear usuario'
-      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al crear usuario');
     }
   }
 
@@ -240,11 +223,8 @@ export class AuthController {
         message: 'Usuario actualizado exitosamente',
         data: updated
       });
-    } catch (error: any) {
-      res.status(400).json({
-        success: false,
-        error: error.message || 'Error al actualizar usuario'
-      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al actualizar usuario');
     }
   }
 
@@ -259,11 +239,8 @@ export class AuthController {
         success: true,
         message: 'Usuario eliminado exitosamente'
       });
-    } catch (error: any) {
-      res.status(400).json({
-        success: false,
-        error: error.message || 'Error al eliminar usuario'
-      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al eliminar usuario');
     }
   }
 
@@ -276,11 +253,8 @@ export class AuthController {
         message: `Contraseña restablecida exitosamente a su nombre de usuario '${updated.username}'. El usuario deberá cambiarla al iniciar sesión.`,
         data: updated
       });
-    } catch (error: any) {
-      res.status(400).json({
-        success: false,
-        error: error.message || 'Error al reiniciar contraseña'
-      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al reiniciar contraseña');
     }
   }
 
@@ -298,11 +272,8 @@ export class AuthController {
         message: 'Contraseña actualizada con éxito',
         data: { user: result.user }
       });
-    } catch (error: any) {
-      res.status(400).json({
-        success: false,
-        error: error.message || 'Error al actualizar contraseña'
-      });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al actualizar contraseña');
     }
   }
 }

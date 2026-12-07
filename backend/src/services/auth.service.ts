@@ -717,6 +717,7 @@ class AuthService {
       }
       if (dto.password && dto.password.trim().length >= 3) {
         dataToUpdate.passwordHash = await bcrypt.hash(dto.password, 10);
+        dataToUpdate.tokenVersion = { increment: 1 };
       }
 
       if (dto.roleIds || dto.roleId) {
@@ -796,6 +797,7 @@ class AuthService {
       permissions: accumulatedPermissions,
       mustChangePassword: dto.mustChangePassword !== undefined ? dto.mustChangePassword : user.mustChangePassword,
       passwordHash: dto.password && dto.password.trim().length >= 3 ? await bcrypt.hash(dto.password, 10) : user.passwordHash,
+      tokenVersion: dto.password && dto.password.trim().length >= 3 ? (user.tokenVersion ?? 0) + 1 : user.tokenVersion,
       updatedAt: new Date().toISOString()
     };
 

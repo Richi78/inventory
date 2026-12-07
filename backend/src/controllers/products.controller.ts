@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { productsService } from '../services/products.service.js';
+import { handleControllerError } from '../utils/AppError.js';
 
 function getParamId(req: Request): string {
   const { id } = req.params;
@@ -46,8 +47,8 @@ export class ProductsController {
         message: 'Producto creado correctamente',
         data: created
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al crear producto' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al crear producto');
     }
   }
 
@@ -66,12 +67,12 @@ export class ProductsController {
         message: 'Producto actualizado correctamente',
         data: updated
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al actualizar producto' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al actualizar producto');
     }
   }
 
-  public async deleteProduct(req: Request, res: Response, _next: NextFunction): Promise<void> {
+  public async deleteProduct(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = getParamId(req);
       const deleted = await productsService.deleteProduct(id);
@@ -85,8 +86,8 @@ export class ProductsController {
         success: true,
         message: `Producto '${id}' eliminado correctamente`
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al eliminar producto' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al eliminar producto');
     }
   }
 
@@ -100,8 +101,8 @@ export class ProductsController {
         success: true,
         data: result
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error en el cálculo de insumos' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error en el cálculo de insumos');
     }
   }
 
@@ -121,8 +122,8 @@ export class ProductsController {
         message: 'Orden de producción registrada y stock actualizado con éxito',
         data: order
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al registrar orden' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al registrar orden');
     }
   }
 
@@ -215,8 +216,8 @@ export class ProductsController {
         success: true,
         message: `Orden '${id}' anulada y stock devuelto al inventario exitosamente`
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al anular orden' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al anular orden');
     }
   }
 
@@ -230,12 +231,12 @@ export class ProductsController {
         success: true,
         data: result
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error en el cálculo de despacho' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error en el cálculo de despacho');
     }
   }
 
-  public async createDispatch(req: Request, res: Response, _next: NextFunction): Promise<void> {
+  public async createDispatch(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const payload = {
         ...req.body,
@@ -248,8 +249,8 @@ export class ProductsController {
         message: 'Despacho registrado y stock actualizado con éxito',
         data: dispatch
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al registrar despacho' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al registrar despacho');
     }
   }
 
@@ -278,7 +279,7 @@ export class ProductsController {
     }
   }
 
-  public async undoDispatch(req: Request, res: Response, _next: NextFunction): Promise<void> {
+  public async undoDispatch(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = getParamId(req);
       const undone = await productsService.undoDispatch(id);
@@ -292,8 +293,8 @@ export class ProductsController {
         success: true,
         message: `Despacho '${id}' anulado y stock devuelto exitosamente`
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al anular despacho' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al anular despacho');
     }
   }
 
@@ -341,7 +342,7 @@ export class ProductsController {
     }
   }
 
-  public async adjustStoredStock(req: Request, res: Response, _next: NextFunction): Promise<void> {
+  public async adjustStoredStock(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = getParamId(req);
       const updated = await productsService.adjustStoredStock(id, req.body);
@@ -356,8 +357,8 @@ export class ProductsController {
         message: 'Stock almacenado actualizado correctamente',
         data: updated
       });
-    } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Error al ajustar stock almacenado' });
+    } catch (error: unknown) {
+      handleControllerError(error, res, next, 'Error al ajustar stock almacenado');
     }
   }
 }

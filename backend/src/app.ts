@@ -25,18 +25,77 @@ export function createApp(): Express {
   const helmetMiddleware = typeof helmetRaw === 'function' ? helmetRaw : helmetRaw.default;
   app.use(helmetMiddleware());
 
-  // Configuración de CORS (permite cookies HttpOnly desde el frontend)
-  const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
+  // Configuración de CORS (permite cookies HttpOnly solo desde orígenes explícitos)
+  const rawCorsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
+  const parsedOrigins = rawCorsOrigin
+    .split(',')
+    .map(o => o.trim())
+    .filter(o => o.length > 0 && o !== '*');
+  if (rawCorsOrigin.includes('*')) {
+    console.warn('[Security] CORS_ORIGIN="*" ignorado por seguridad con credentials:true; usa orígenes explícitos.');
+  }
+  const allowedOrigins = parsedOrigins.length > 0 ? parsedOrigins : ['http://localhost:5173'];
+  const allowedOriginSet = new Set(allowedOrigins);
+
   app.use(cors({
-    origin: corsOrigin === '*' ? true : corsOrigin.split(',').map(o => o.trim()),
+    origin: (origin, callback) => {
+      if (!origin || allowedOriginSet.has(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
   }));
 
-  // Middlewares de parseo
+  // Protección CSRF basada en Origin/Referer para peticiones mutadoras desde navegador
+  const mutatingMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+  app.use((req, res, next) => {
+    if (!mutatingMethods.has(req.method)) {
+      next();
+      return;
+    }
+
+    const originHeader = req.headers.origin;
+    if (originHeader) {
+      if (!allowedOriginSet.has(originHeader)) {
+        res.status(403).json({
+          success: false,
+          error: 'Acceso denegado: origen de petición no permitido'
+        });
+        return;
+      }
+      next();
+      return;
+    }
+
+    const refererHeader = req.headers.referer;
+    if (refererHeader) {
+      try {
+        const refOrigin = new URL(refererHeader).origin;
+        if (!allowedOriginSet.has(refOrigin)) {
+          res.status(403).json({
+            success: false,
+            error: 'Acceso denegado: referencia de petición no permitida'
+          });
+          return;
+        }
+      } catch {
+        res.status(403).json({
+          success: false,
+          error: 'Acceso denegado: cabecera Referer inválida'
+        });
+        return;
+      }
+    }
+
+    next();
+  });
+
+  // Middleware de parseo JSON (sin urlencoded para evitar CSRF vía formularios HTML)
   app.use(express.json());
-  app.use(express.urlencoded({ extended: true }));
 
   // Logger de peticiones
   app.use(requestLogger);
