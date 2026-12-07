@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import type {
   ProductType,
   IngredientSource,
@@ -27,24 +28,57 @@ import type {
 } from '../types/products.js';
 import { inventoryService } from './inventory.service.js';
 import { getPrisma } from '../db/index.js';
-import { productsMemoryStore, round2 } from './productsStore.shared.js';
+import { productsMemoryStore, round2, lockStockRows, bulkUpdateStockQuantities } from './productsStore.shared.js';
 import { recipesService } from './recipes.service.js';
 import { storedStockService } from './storedStock.service.js';
+import { AppError } from '../utils/AppError.js';
 
 export class DispatchesService {
   public async calculateDispatchNeeds(
     items: Array<{ productId: string; quantity: number }>
   ): Promise<OrderCalculationResult> {
-    const products = await recipesService.getAllProducts();
+    const products = await recipesService.getProductsByIds(items.map(i => i.productId));
     const prodMap = new Map(products.map(p => [p.id, p]));
+
+    const neededItemMap = new Map<string, number>();
+    const candidateStoredIds = new Set<string>();
+
+    for (const line of items) {
+      if (line.quantity <= 0) continue;
+      const product = prodMap.get(line.productId);
+      if (!product) continue;
+
+      if (product.type === 'dispatch') {
+        const factor = product.yieldQuantity > 0 ? line.quantity / product.yieldQuantity : line.quantity;
+        for (const ing of product.ingredients) {
+          if (ing.source === 'stored_stock' && ing.storedStockId) {
+            candidateStoredIds.add(ing.storedStockId);
+          } else if (ing.itemId) {
+            neededItemMap.set(
+              ing.itemId,
+              (neededItemMap.get(ing.itemId) || 0) + ing.quantity * factor
+            );
+          }
+        }
+      } else {
+        if (!product.sellableDirectly) {
+          throw new Error(
+            `El producto '${product.name}' es una base interna y no se despacha directamente.`
+          );
+        }
+        if (product.storedStockId) {
+          candidateStoredIds.add(product.storedStockId);
+        }
+      }
+    }
+
     const [inventory, storedList] = await Promise.all([
-      inventoryService.getAll(),
-      storedStockService.getAllStoredStock()
+      inventoryService.getByIds(Array.from(neededItemMap.keys())),
+      storedStockService.getStoredStockByIds(Array.from(candidateStoredIds))
     ]);
     const inventoryMap = new Map(inventory.map(i => [i.id, i]));
     const storedMap = new Map(storedList.map(s => [s.id, s]));
 
-    const neededItemMap = new Map<string, number>();
     const neededStoredMap = new Map<string, number>();
     const missingStoredProducts = new Map<string, { name: string; unit: string; needed: number }>();
 
@@ -61,19 +95,9 @@ export class DispatchesService {
               ing.storedStockId,
               (neededStoredMap.get(ing.storedStockId) || 0) + ing.quantity * factor
             );
-          } else if (ing.itemId) {
-            neededItemMap.set(
-              ing.itemId,
-              (neededItemMap.get(ing.itemId) || 0) + ing.quantity * factor
-            );
           }
         }
       } else {
-        if (!product.sellableDirectly) {
-          throw new Error(
-            `El producto '${product.name}' es una base interna y no se despacha directamente.`
-          );
-        }
         if (product.storedStockId && storedMap.has(product.storedStockId)) {
           neededStoredMap.set(
             product.storedStockId,
@@ -250,6 +274,41 @@ export class DispatchesService {
     const prisma = getPrisma();
     if (prisma) {
       const createdDispatch = await prisma.$transaction(async tx => {
+        const reqItemIds = calc.requirements
+          .filter(r => !r.itemId.startsWith('missing-output-') && r.source !== 'stored_stock')
+          .map(r => r.itemId);
+        const reqStoredIds = calc.requirements
+          .filter(r => !r.itemId.startsWith('missing-output-') && r.source === 'stored_stock')
+          .map(r => r.itemId);
+
+        const [lockedItems, lockedStored] = await Promise.all([
+          lockStockRows(tx, 'items', reqItemIds),
+          lockStockRows(tx, 'stored_stock', reqStoredIds)
+        ]);
+
+        if (!dto.force) {
+          let txShortages = 0;
+          for (const req of calc.requirements) {
+            if (req.itemId.startsWith('missing-output-')) {
+              txShortages++;
+              continue;
+            }
+            const available =
+              req.source === 'stored_stock'
+                ? lockedStored.get(req.itemId) ?? 0
+                : lockedItems.get(req.itemId) ?? 0;
+            if (req.needed > available) {
+              txShortages++;
+            }
+          }
+          if (txShortages > 0) {
+            throw new AppError(
+              `Faltan ${txShortages} elemento(s) entre stock almacenado e insumos para este despacho. Marca 'Registrar de todos modos' si deseas continuar.`,
+              400
+            );
+          }
+        }
+
         const dispatch = await tx.dispatchOrder.create({
           data: {
             date: dto.date,
@@ -270,31 +329,30 @@ export class DispatchesService {
           }
         });
 
+        const itemUpdates = new Map<string, number>();
+        const storedUpdates = new Map<string, number>();
+        const stockMovementsData: Prisma.StockMovementCreateManyInput[] = [];
+        const storedMovementsData: Prisma.StoredStockMovementCreateManyInput[] = [];
+        const consumptionsData: Prisma.DispatchOrderConsumptionCreateManyInput[] = [];
+
         for (const req of calc.requirements) {
           if (req.itemId.startsWith('missing-output-')) continue;
 
           if (req.source === 'stored_stock') {
-            const currentSs = await tx.storedStock.findUnique({ where: { id: req.itemId } });
-            if (!currentSs) continue;
-
-            const currentAvailable = currentSs.quantity;
+            if (!lockedStored.has(req.itemId)) continue;
+            const currentAvailable = lockedStored.get(req.itemId)!;
             const discount = round2(Math.min(currentAvailable, req.needed));
             const newQty = round2(Math.max(0, currentAvailable - req.needed));
+            lockedStored.set(req.itemId, newQty);
+            storedUpdates.set(req.itemId, newQty);
 
-            await tx.storedStock.update({
-              where: { id: req.itemId },
-              data: { quantity: newQty }
-            });
-
-            await tx.storedStockMovement.create({
-              data: {
-                storedStockId: req.itemId,
-                type: 'out',
-                amount: discount,
-                previousQuantity: round2(currentAvailable),
-                newQuantity: newQty,
-                reason: `Despacho (${dto.date})${dto.reference ? ` · ${dto.reference}` : ''}`
-              }
+            storedMovementsData.push({
+              storedStockId: req.itemId,
+              type: 'out',
+              amount: discount,
+              previousQuantity: round2(currentAvailable),
+              newQuantity: newQty,
+              reason: `Despacho (${dto.date})${dto.reference ? ` · ${dto.reference}` : ''}`
             });
 
             const directTarget = directStoredNeeded.get(req.itemId) ?? 0;
@@ -302,58 +360,60 @@ export class DispatchesService {
             const assemblyDiscount = round2(Math.max(0, discount - directDiscount));
 
             if (directDiscount > 0) {
-              await tx.dispatchOrderConsumption.create({
-                data: {
-                  dispatchId: dispatch.id,
-                  storedStockId: req.itemId,
-                  purpose: 'direct',
-                  quantity: directDiscount
-                }
+              consumptionsData.push({
+                dispatchId: dispatch.id,
+                storedStockId: req.itemId,
+                purpose: 'direct',
+                quantity: directDiscount
               });
             }
             if (assemblyDiscount > 0 || (directDiscount === 0 && discount === 0)) {
-              await tx.dispatchOrderConsumption.create({
-                data: {
-                  dispatchId: dispatch.id,
-                  storedStockId: req.itemId,
-                  purpose: 'assembly',
-                  quantity: assemblyDiscount
-                }
+              consumptionsData.push({
+                dispatchId: dispatch.id,
+                storedStockId: req.itemId,
+                purpose: 'assembly',
+                quantity: assemblyDiscount
               });
             }
           } else {
-            const currentItem = await tx.item.findUnique({ where: { id: req.itemId } });
-            if (!currentItem) continue;
-
-            const currentAvailable = currentItem.quantity;
+            if (!lockedItems.has(req.itemId)) continue;
+            const currentAvailable = lockedItems.get(req.itemId)!;
             const discount = round2(Math.min(currentAvailable, req.needed));
             const newQty = round2(Math.max(0, currentAvailable - req.needed));
+            lockedItems.set(req.itemId, newQty);
+            itemUpdates.set(req.itemId, newQty);
 
-            await tx.item.update({
-              where: { id: req.itemId },
-              data: { quantity: newQty }
+            stockMovementsData.push({
+              itemId: req.itemId,
+              type: 'out',
+              amount: discount,
+              previousQuantity: round2(currentAvailable),
+              newQuantity: newQty,
+              reason: `Despacho (${dto.date})${dto.reference ? ` · ${dto.reference}` : ''}`
             });
 
-            await tx.stockMovement.create({
-              data: {
-                itemId: req.itemId,
-                type: 'out',
-                amount: discount,
-                previousQuantity: round2(currentAvailable),
-                newQuantity: newQty,
-                reason: `Despacho (${dto.date})${dto.reference ? ` · ${dto.reference}` : ''}`
-              }
-            });
-
-            await tx.dispatchOrderConsumption.create({
-              data: {
-                dispatchId: dispatch.id,
-                itemId: req.itemId,
-                quantity: discount
-              }
+            consumptionsData.push({
+              dispatchId: dispatch.id,
+              itemId: req.itemId,
+              quantity: discount
             });
           }
         }
+
+        const batchOps: Array<Promise<unknown>> = [
+          bulkUpdateStockQuantities(tx, 'items', itemUpdates),
+          bulkUpdateStockQuantities(tx, 'stored_stock', storedUpdates)
+        ];
+        if (stockMovementsData.length > 0) {
+          batchOps.push(tx.stockMovement.createMany({ data: stockMovementsData }));
+        }
+        if (storedMovementsData.length > 0) {
+          batchOps.push(tx.storedStockMovement.createMany({ data: storedMovementsData }));
+        }
+        if (consumptionsData.length > 0) {
+          batchOps.push(tx.dispatchOrderConsumption.createMany({ data: consumptionsData }));
+        }
+        await Promise.all(batchOps);
 
         return dispatch;
       });
@@ -540,20 +600,45 @@ export class DispatchesService {
         if (options.toDate) where.date.lte = options.toDate;
       }
 
-      const [groupedDates, totalDispatches] = await Promise.all([
-        prisma.dispatchOrder.groupBy({
-          by: ['date'],
-          where,
-          orderBy: { date: 'desc' }
-        }),
+      const sqlConditions: Prisma.Sql[] = [];
+      if (options?.date) {
+        sqlConditions.push(Prisma.sql`date = ${options.date}`);
+      } else {
+        if (options?.fromDate) sqlConditions.push(Prisma.sql`date >= ${options.fromDate}`);
+        if (options?.toDate) sqlConditions.push(Prisma.sql`date <= ${options.toDate}`);
+      }
+      const whereSql =
+        sqlConditions.length > 0
+          ? Prisma.sql`WHERE ${Prisma.join(sqlConditions, ' AND ')}`
+          : Prisma.empty;
+
+      const [distinctDaysRows, totalDispatches] = await Promise.all([
+        prisma.$queryRaw<Array<{ count: number }>>(
+          Prisma.sql`SELECT COUNT(DISTINCT date)::int AS count FROM dispatch_orders ${whereSql}`
+        ),
         prisma.dispatchOrder.count({ where })
       ]);
 
-      const totalDays = groupedDates.length;
+      const totalDays = Number(distinctDaysRows[0]?.count ?? 0);
       const totalPages = Math.max(1, Math.ceil(totalDays / limit));
       const safePage = Math.min(page, totalPages);
       const startIndex = (safePage - 1) * limit;
-      const targetDates = groupedDates.slice(startIndex, startIndex + limit).map(g => g.date);
+
+      if (totalDays === 0) {
+        return {
+          days: [],
+          pagination: { page: safePage, limit, totalDays, totalPages, totalDispatches }
+        };
+      }
+
+      const pagedDates = await prisma.dispatchOrder.groupBy({
+        by: ['date'],
+        where,
+        orderBy: { date: 'desc' },
+        take: limit,
+        skip: startIndex
+      });
+      const targetDates = pagedDates.map(g => g.date);
 
       if (targetDates.length === 0) {
         return {
@@ -638,49 +723,66 @@ export class DispatchesService {
       }
 
       await prisma.$transaction(async tx => {
+        const itemsToLock: string[] = [];
+        const storedToLock: string[] = [];
         for (const c of dispatch.consumptions) {
-          if (c.storedStockId) {
-            const ss = await tx.storedStock.findUnique({ where: { id: c.storedStockId } });
-            if (ss) {
-              const restoredQty = round2(ss.quantity + c.quantity);
-              await tx.storedStock.update({
-                where: { id: c.storedStockId },
-                data: { quantity: restoredQty }
-              });
+          if (c.storedStockId) storedToLock.push(c.storedStockId);
+          else if (c.itemId) itemsToLock.push(c.itemId);
+        }
 
-              await tx.storedStockMovement.create({
-                data: {
-                  storedStockId: c.storedStockId,
-                  type: 'in',
-                  amount: round2(c.quantity),
-                  previousQuantity: round2(ss.quantity),
-                  newQuantity: restoredQty,
-                  reason: `Anulación de despacho (${dispatch.date})`
-                }
-              });
-            }
-          } else if (c.itemId) {
-            const item = await tx.item.findUnique({ where: { id: c.itemId } });
-            if (item) {
-              const restoredQty = round2(item.quantity + c.quantity);
-              await tx.item.update({
-                where: { id: c.itemId },
-                data: { quantity: restoredQty }
-              });
+        const [lockedItems, lockedStored] = await Promise.all([
+          lockStockRows(tx, 'items', itemsToLock),
+          lockStockRows(tx, 'stored_stock', storedToLock)
+        ]);
 
-              await tx.stockMovement.create({
-                data: {
-                  itemId: c.itemId,
-                  type: 'in',
-                  amount: round2(c.quantity),
-                  previousQuantity: round2(item.quantity),
-                  newQuantity: restoredQty,
-                  reason: `Anulación de despacho (${dispatch.date})`
-                }
-              });
-            }
+        const itemUpdates = new Map<string, number>();
+        const storedUpdates = new Map<string, number>();
+        const stockMovementsData: Prisma.StockMovementCreateManyInput[] = [];
+        const storedMovementsData: Prisma.StoredStockMovementCreateManyInput[] = [];
+
+        for (const c of dispatch.consumptions) {
+          if (c.storedStockId && lockedStored.has(c.storedStockId)) {
+            const prevQty = lockedStored.get(c.storedStockId)!;
+            const restoredQty = round2(prevQty + c.quantity);
+            lockedStored.set(c.storedStockId, restoredQty);
+            storedUpdates.set(c.storedStockId, restoredQty);
+
+            storedMovementsData.push({
+              storedStockId: c.storedStockId,
+              type: 'in',
+              amount: round2(c.quantity),
+              previousQuantity: round2(prevQty),
+              newQuantity: restoredQty,
+              reason: `Anulación de despacho (${dispatch.date})`
+            });
+          } else if (c.itemId && lockedItems.has(c.itemId)) {
+            const prevQty = lockedItems.get(c.itemId)!;
+            const restoredQty = round2(prevQty + c.quantity);
+            lockedItems.set(c.itemId, restoredQty);
+            itemUpdates.set(c.itemId, restoredQty);
+
+            stockMovementsData.push({
+              itemId: c.itemId,
+              type: 'in',
+              amount: round2(c.quantity),
+              previousQuantity: round2(prevQty),
+              newQuantity: restoredQty,
+              reason: `Anulación de despacho (${dispatch.date})`
+            });
           }
         }
+
+        const batchOps: Array<Promise<unknown>> = [
+          bulkUpdateStockQuantities(tx, 'items', itemUpdates),
+          bulkUpdateStockQuantities(tx, 'stored_stock', storedUpdates)
+        ];
+        if (stockMovementsData.length > 0) {
+          batchOps.push(tx.stockMovement.createMany({ data: stockMovementsData }));
+        }
+        if (storedMovementsData.length > 0) {
+          batchOps.push(tx.storedStockMovement.createMany({ data: storedMovementsData }));
+        }
+        await Promise.all(batchOps);
 
         await tx.dispatchOrder.delete({
           where: { id: dispatchId }

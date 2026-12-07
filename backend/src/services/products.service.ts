@@ -96,8 +96,8 @@ class ProductsService {
     return ordersService.getOrderById(id);
   }
 
-  public undoOrder(orderId: string): Promise<boolean> {
-    return ordersService.undoOrder(orderId);
+  public undoOrder(orderId: string, options?: { canUndoDispatch?: boolean }): Promise<boolean> {
+    return ordersService.undoOrder(orderId, options);
   }
 
   // --- DESPACHOS / PEDIDOS ---

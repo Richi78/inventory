@@ -92,6 +92,41 @@ export class StoredStockService {
     );
   }
 
+  public async getStoredStockByIds(ids: string[]): Promise<StoredStockDetail[]> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return [];
+
+    const prisma = getPrisma();
+    if (prisma) {
+      const rows = await prisma.storedStock.findMany({
+        where: { id: { in: uniqueIds } },
+        include: {
+          product: {
+            select: { id: true, name: true, sellableDirectly: true }
+          }
+        }
+      });
+
+      return rows.map(r => ({
+        id: r.id,
+        productId: r.productId,
+        productName: r.product.name,
+        sellableDirectly: Boolean(r.product.sellableDirectly),
+        quantity: round2(r.quantity),
+        unit: r.unit,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString()
+      }));
+    }
+
+    const result: StoredStockDetail[] = [];
+    for (const id of uniqueIds) {
+      const ss = productsMemoryStore.memoryStoredStock.get(id);
+      if (ss) result.push(ss);
+    }
+    return result;
+  }
+
   public async adjustStoredStock(
     id: string,
     dto: StoredStockAdjustmentDTO
@@ -99,25 +134,22 @@ export class StoredStockService {
     const prisma = getPrisma();
 
     if (prisma) {
-      const existing = await prisma.storedStock.findUnique({
-        where: { id },
-        include: {
-          product: { select: { id: true, name: true, sellableDirectly: true } }
-        }
-      });
-      if (!existing) return undefined;
-
-      const prevQty = round2(existing.quantity);
-      let nextQty = prevQty;
-      if (dto.type === 'in') {
-        nextQty = round2(prevQty + dto.amount);
-      } else if (dto.type === 'out') {
-        nextQty = round2(Math.max(0, prevQty - dto.amount));
-      } else {
-        nextQty = round2(Math.max(0, dto.amount));
-      }
-
       const updated = await prisma.$transaction(async tx => {
+        const locked = await tx.$queryRaw<Array<{ id: string; quantity: number }>>`
+          SELECT id, quantity FROM stored_stock WHERE id = ${id} FOR UPDATE
+        `;
+        if (locked.length === 0) return null;
+
+        const prevQty = round2(locked[0].quantity);
+        let nextQty = prevQty;
+        if (dto.type === 'in') {
+          nextQty = round2(prevQty + dto.amount);
+        } else if (dto.type === 'out') {
+          nextQty = round2(Math.max(0, prevQty - dto.amount));
+        } else {
+          nextQty = round2(Math.max(0, dto.amount));
+        }
+
         const saved = await tx.storedStock.update({
           where: { id },
           data: { quantity: nextQty },
@@ -139,6 +171,8 @@ export class StoredStockService {
 
         return saved;
       });
+
+      if (!updated) return undefined;
 
       return {
         id: updated.id,

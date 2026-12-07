@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import type {
   ProductType,
   IngredientSource,
@@ -27,15 +28,16 @@ import type {
 } from '../types/products.js';
 import { inventoryService } from './inventory.service.js';
 import { getPrisma } from '../db/index.js';
-import { productsMemoryStore, round2 } from './productsStore.shared.js';
+import { productsMemoryStore, round2, lockStockRows, bulkUpdateStockQuantities } from './productsStore.shared.js';
 import { recipesService } from './recipes.service.js';
 import { storedStockService } from './storedStock.service.js';
+import { AppError } from '../utils/AppError.js';
 
 export class OrdersService {
   public async calculateNeeds(
     items: Array<{ productId: string; recipesCount: number }>
   ): Promise<OrderCalculationResult> {
-    const products = await recipesService.getAllProducts();
+    const products = await recipesService.getProductsByIds(items.map(i => i.productId));
     const prodMap = new Map(products.map(p => [p.id, p]));
 
     const neededItemMap = new Map<string, number>();
@@ -62,8 +64,8 @@ export class OrdersService {
     }
 
     const [inventory, storedList] = await Promise.all([
-      inventoryService.getAll(),
-      storedStockService.getAllStoredStock()
+      inventoryService.getByIds(Array.from(neededItemMap.keys())),
+      storedStockService.getStoredStockByIds(Array.from(neededStoredMap.keys()))
     ]);
     const inventoryMap = new Map(inventory.map(i => [i.id, i]));
     const storedMap = new Map(storedList.map(s => [s.id, s]));
@@ -191,9 +193,92 @@ export class OrdersService {
       : [];
 
     if (prisma) {
-      // Transacción atómica en PostgreSQL
+      // Transacción atómica en PostgreSQL con bloqueo de filas (FOR UPDATE) y escritura en bloque
       const createdOrder = await prisma.$transaction(async tx => {
-        // 1. Crear Orden de Producción
+        const producedProductsMap = new Map<
+          string,
+          { id: string; name: string; yieldUnit: string }
+        >();
+        for (const l of normalizedLines) {
+          if (l.storedQuantity > 0) {
+            producedProductsMap.set(l.product.id, {
+              id: l.product.id,
+              name: l.product.name,
+              yieldUnit: l.product.yieldUnit
+            });
+          }
+        }
+
+        const producedProductIds = Array.from(producedProductsMap.keys());
+        const producedStoredIdByProductId = new Map<string, string>();
+        if (producedProductIds.length > 0) {
+          const existingStored = await tx.storedStock.findMany({
+            where: { productId: { in: producedProductIds } },
+            select: { id: true, productId: true }
+          });
+          for (const row of existingStored) {
+            producedStoredIdByProductId.set(row.productId, row.id);
+          }
+
+          const missingProducts = producedProductIds
+            .filter(pid => !producedStoredIdByProductId.has(pid))
+            .map(pid => producedProductsMap.get(pid)!);
+
+          if (missingProducts.length > 0) {
+            await tx.storedStock.createMany({
+              data: missingProducts.map(p => ({
+                productId: p.id,
+                quantity: 0,
+                unit: p.yieldUnit
+              })),
+              skipDuplicates: true
+            });
+            const refreshedStored = await tx.storedStock.findMany({
+              where: { productId: { in: producedProductIds } },
+              select: { id: true, productId: true }
+            });
+            for (const row of refreshedStored) {
+              producedStoredIdByProductId.set(row.productId, row.id);
+            }
+          }
+        }
+
+        const reqItemIds = calc.requirements
+          .filter(r => r.source !== 'stored_stock')
+          .map(r => r.itemId);
+        const reqStoredIds = calc.requirements
+          .filter(r => r.source === 'stored_stock')
+          .map(r => r.itemId);
+        const allStoredToLock = [
+          ...reqStoredIds,
+          ...Array.from(producedStoredIdByProductId.values())
+        ];
+
+        const [lockedItems, lockedStored] = await Promise.all([
+          lockStockRows(tx, 'items', reqItemIds),
+          lockStockRows(tx, 'stored_stock', allStoredToLock)
+        ]);
+
+        if (!dto.force) {
+          let txShortages = 0;
+          for (const req of calc.requirements) {
+            const available =
+              req.source === 'stored_stock'
+                ? lockedStored.get(req.itemId) ?? 0
+                : lockedItems.get(req.itemId) ?? 0;
+            if (req.needed > available) {
+              txShortages++;
+            }
+          }
+          if (txShortages > 0) {
+            throw new AppError(
+              `Faltan ${txShortages} insumo(s) en inventario para completar la orden. Marca 'Registrar de todos modos' si deseas continuar.`,
+              400
+            );
+          }
+        }
+
+        // 1. Crear Orden de Producción con snapshot de rendimiento vigente
         const order = await tx.productionOrder.create({
           data: {
             date: dto.date,
@@ -206,6 +291,8 @@ export class OrdersService {
               create: normalizedLines.map(l => ({
                 productId: l.product.id,
                 recipesCount: l.recipesCount,
+                yieldQuantity: l.product.yieldQuantity,
+                yieldUnit: l.product.yieldUnit,
                 usableYield: l.usableYield,
                 storedQuantity: l.storedQuantity,
                 dispatchedQuantity: l.dispatchedQuantity
@@ -214,93 +301,96 @@ export class OrdersService {
           }
         });
 
-        // 2. Descontar insumos o bases almacenadas consumidas
+        const itemUpdates = new Map<string, number>();
+        const storedUpdates = new Map<string, number>();
+        const stockMovementsData: Prisma.StockMovementCreateManyInput[] = [];
+        const storedMovementsData: Prisma.StoredStockMovementCreateManyInput[] = [];
+        const consumptionsData: Prisma.ProductionOrderConsumptionCreateManyInput[] = [];
+
+        // 2. Descontar insumos o bases almacenadas consumidas usando saldos bloqueados
         for (const req of calc.requirements) {
           if (req.source === 'stored_stock') {
-            const currentSs = await tx.storedStock.findUnique({ where: { id: req.itemId } });
-            const currentAvailable = currentSs ? currentSs.quantity : req.available;
+            if (!lockedStored.has(req.itemId)) continue;
+            const currentAvailable = lockedStored.get(req.itemId)!;
             const discount = round2(Math.min(currentAvailable, req.needed));
             const newQty = round2(Math.max(0, currentAvailable - req.needed));
+            lockedStored.set(req.itemId, newQty);
+            storedUpdates.set(req.itemId, newQty);
 
-            await tx.storedStock.update({
-              where: { id: req.itemId },
-              data: { quantity: newQty }
+            storedMovementsData.push({
+              storedStockId: req.itemId,
+              type: 'out',
+              amount: discount,
+              previousQuantity: round2(currentAvailable),
+              newQuantity: newQty,
+              reason: `Horneado del día (${dto.date}) · ${outcome}`
             });
 
-            await tx.storedStockMovement.create({
-              data: {
-                storedStockId: req.itemId,
-                type: 'out',
-                amount: discount,
-                previousQuantity: round2(currentAvailable),
-                newQuantity: newQty,
-                reason: `Horneado del día (${dto.date}) · ${outcome}`
-              }
-            });
-
-            await tx.productionOrderConsumption.create({
-              data: {
-                orderId: order.id,
-                storedStockId: req.itemId,
-                quantity: discount
-              }
+            consumptionsData.push({
+              orderId: order.id,
+              storedStockId: req.itemId,
+              quantity: discount
             });
           } else {
-            const currentItem = await tx.item.findUnique({ where: { id: req.itemId } });
-            const currentAvailable = currentItem ? currentItem.quantity : req.available;
+            if (!lockedItems.has(req.itemId)) continue;
+            const currentAvailable = lockedItems.get(req.itemId)!;
             const discount = round2(Math.min(currentAvailable, req.needed));
             const newQty = round2(Math.max(0, currentAvailable - req.needed));
+            lockedItems.set(req.itemId, newQty);
+            itemUpdates.set(req.itemId, newQty);
 
-            await tx.item.update({
-              where: { id: req.itemId },
-              data: { quantity: newQty }
+            stockMovementsData.push({
+              itemId: req.itemId,
+              type: 'out',
+              amount: discount,
+              previousQuantity: round2(currentAvailable),
+              newQuantity: newQty,
+              reason: `Horneado del día (${dto.date}) · ${outcome}`
             });
 
-            await tx.stockMovement.create({
-              data: {
-                itemId: req.itemId,
-                type: 'out',
-                amount: discount,
-                previousQuantity: round2(currentAvailable),
-                newQuantity: newQty,
-                reason: `Horneado del día (${dto.date}) · ${outcome}`
-              }
-            });
-
-            await tx.productionOrderConsumption.create({
-              data: {
-                orderId: order.id,
-                itemId: req.itemId,
-                quantity: discount
-              }
+            consumptionsData.push({
+              orderId: order.id,
+              itemId: req.itemId,
+              quantity: discount
             });
           }
         }
 
-        // 3. Sumar lo almacenado a la tabla StoredStock
+        // 3. Sumar lo almacenado a la tabla StoredStock (filas ya bloqueadas con FOR UPDATE)
         for (const l of normalizedLines) {
           if (l.storedQuantity <= 0) continue;
-          const ssId = await storedStockService.ensureStoredStockPrisma(tx, l.product);
-          const currentSs = await tx.storedStock.findUnique({ where: { id: ssId } });
-          const prevQty = currentSs ? currentSs.quantity : 0;
+          const ssId = producedStoredIdByProductId.get(l.product.id);
+          if (!ssId) continue;
+
+          const prevQty = lockedStored.get(ssId) ?? 0;
           const nextQty = round2(prevQty + l.storedQuantity);
+          lockedStored.set(ssId, nextQty);
+          storedUpdates.set(ssId, nextQty);
 
-          await tx.storedStock.update({
-            where: { id: ssId },
-            data: { quantity: nextQty }
-          });
-
-          await tx.storedStockMovement.create({
-            data: {
-              storedStockId: ssId,
-              type: 'in',
-              amount: l.storedQuantity,
-              previousQuantity: round2(prevQty),
-              newQuantity: nextQty,
-              reason: `Producción (${dto.date}): ${l.product.name}`
-            }
+          storedMovementsData.push({
+            storedStockId: ssId,
+            type: 'in',
+            amount: l.storedQuantity,
+            previousQuantity: round2(prevQty),
+            newQuantity: nextQty,
+            reason: `Producción (${dto.date}): ${l.product.name}`
           });
         }
+
+        const batchOps: Array<Promise<unknown>> = [
+          bulkUpdateStockQuantities(tx, 'items', itemUpdates),
+          bulkUpdateStockQuantities(tx, 'stored_stock', storedUpdates)
+        ];
+        if (stockMovementsData.length > 0) {
+          batchOps.push(tx.stockMovement.createMany({ data: stockMovementsData }));
+        }
+        if (storedMovementsData.length > 0) {
+          batchOps.push(tx.storedStockMovement.createMany({ data: storedMovementsData }));
+        }
+        if (consumptionsData.length > 0) {
+          batchOps.push(tx.productionOrderConsumption.createMany({ data: consumptionsData }));
+        }
+        await Promise.all(batchOps);
 
         // 4. Registrar despacho inmediato enlazado si alguna línea despachó en el acto
         const immediateDispatches = normalizedLines.filter(l => l.dispatchedQuantity > 0);
@@ -429,7 +519,9 @@ export class OrdersService {
       createdByUsername: o.createdBy?.username || undefined,
       createdAt: o.createdAt.toISOString(),
       items: o.items.map((it: any) => {
-        const yieldTotal = round2(it.product.yieldQuantity * it.recipesCount);
+        const unitYield = it.yieldQuantity ?? it.product.yieldQuantity;
+        const yieldUnit = it.yieldUnit ?? it.product.yieldUnit;
+        const yieldTotal = round2(unitYield * it.recipesCount);
         const usableYield =
           it.usableYield !== null && it.usableYield !== undefined
             ? round2(it.usableYield)
@@ -442,7 +534,7 @@ export class OrdersService {
           usableYield,
           storedQuantity: round2(it.storedQuantity ?? 0),
           dispatchedQuantity: round2(it.dispatchedQuantity ?? 0),
-          yieldUnit: it.product.yieldUnit
+          yieldUnit
         };
       }),
       consumptions: o.consumptions.map((c: any) => {
@@ -601,20 +693,48 @@ export class OrdersService {
         where.outcome = options.outcome;
       }
 
-      const [groupedDates, totalOrders] = await Promise.all([
-        prisma.productionOrder.groupBy({
-          by: ['date'],
-          where,
-          orderBy: { date: 'desc' }
-        }),
+      const sqlConditions: Prisma.Sql[] = [];
+      if (options?.date) {
+        sqlConditions.push(Prisma.sql`date = ${options.date}`);
+      } else {
+        if (options?.fromDate) sqlConditions.push(Prisma.sql`date >= ${options.fromDate}`);
+        if (options?.toDate) sqlConditions.push(Prisma.sql`date <= ${options.toDate}`);
+      }
+      if (options?.outcome) {
+        sqlConditions.push(Prisma.sql`outcome = ${options.outcome}`);
+      }
+      const whereSql =
+        sqlConditions.length > 0
+          ? Prisma.sql`WHERE ${Prisma.join(sqlConditions, ' AND ')}`
+          : Prisma.empty;
+
+      const [distinctDaysRows, totalOrders] = await Promise.all([
+        prisma.$queryRaw<Array<{ count: number }>>(
+          Prisma.sql`SELECT COUNT(DISTINCT date)::int AS count FROM production_orders ${whereSql}`
+        ),
         prisma.productionOrder.count({ where })
       ]);
 
-      const totalDays = groupedDates.length;
+      const totalDays = Number(distinctDaysRows[0]?.count ?? 0);
       const totalPages = Math.max(1, Math.ceil(totalDays / limit));
       const safePage = Math.min(page, totalPages);
       const startIndex = (safePage - 1) * limit;
-      const targetDates = groupedDates.slice(startIndex, startIndex + limit).map(g => g.date);
+
+      if (totalDays === 0) {
+        return {
+          days: [],
+          pagination: { page: safePage, limit, totalDays, totalPages, totalOrders }
+        };
+      }
+
+      const pagedDates = await prisma.productionOrder.groupBy({
+        by: ['date'],
+        where,
+        orderBy: { date: 'desc' },
+        take: limit,
+        skip: startIndex
+      });
+      const targetDates = pagedDates.map(g => g.date);
 
       if (targetDates.length === 0) {
         return {
@@ -958,7 +1078,9 @@ export class OrdersService {
         createdByUsername: o.createdBy?.username || undefined,
         createdAt: o.createdAt.toISOString(),
         items: o.items.map((it: any) => {
-          const yieldTotal = round2(it.product.yieldQuantity * it.recipesCount);
+          const unitYield = it.yieldQuantity ?? it.product.yieldQuantity;
+          const yieldUnit = it.yieldUnit ?? it.product.yieldUnit;
+          const yieldTotal = round2(unitYield * it.recipesCount);
           const usableYield =
             it.usableYield !== null && it.usableYield !== undefined
               ? round2(it.usableYield)
@@ -971,7 +1093,7 @@ export class OrdersService {
             usableYield,
             storedQuantity: round2(it.storedQuantity ?? 0),
             dispatchedQuantity: round2(it.dispatchedQuantity ?? 0),
-            yieldUnit: it.product.yieldUnit
+            yieldUnit
           };
         })
       }));
@@ -1037,11 +1159,30 @@ export class OrdersService {
   }
 
   public async getOrderById(id: string): Promise<ProductionOrderDetail | undefined> {
-    const orders = await this.getAllOrders();
-    return orders.find(o => o.id === id);
+    const prisma = getPrisma();
+    if (prisma) {
+      const order = await prisma.productionOrder.findUnique({
+        where: { id },
+        include: {
+          createdBy: { select: { id: true, name: true, username: true } },
+          items: { include: { product: true } },
+          consumptions: {
+            include: {
+              item: true,
+              storedStock: { include: { product: { select: { name: true } } } }
+            }
+          }
+        }
+      });
+      return order ? this.mapPrismaOrder(order) : undefined;
+    }
+    return productsMemoryStore.memoryOrders.get(id);
   }
 
-  public async undoOrder(orderId: string): Promise<boolean> {
+  public async undoOrder(
+    orderId: string,
+    options?: { canUndoDispatch?: boolean }
+  ): Promise<boolean> {
     const prisma = getPrisma();
 
     if (prisma) {
@@ -1056,77 +1197,112 @@ export class OrdersService {
 
       if (!order) return false;
 
+      if (order.linkedDispatches.length > 0 && options?.canUndoDispatch === false) {
+        throw new AppError(
+          'Esta tanda incluye un despacho inmediato; necesitas el permiso dispatch:undo para anularla.',
+          403
+        );
+      }
+
       // Devolver los insumos/bases consumidas y revertir el stock almacenado producido en una transacción
       await prisma.$transaction(async tx => {
+        const storedToLock: string[] = [];
+        const itemsToLock: string[] = [];
         for (const c of order.consumptions) {
-          if (c.storedStockId) {
-            const ss = await tx.storedStock.findUnique({ where: { id: c.storedStockId } });
-            if (ss) {
-              const restoredQty = round2(ss.quantity + c.quantity);
-              await tx.storedStock.update({
-                where: { id: c.storedStockId },
-                data: { quantity: restoredQty }
-              });
+          if (c.storedStockId) storedToLock.push(c.storedStockId);
+          else if (c.itemId) itemsToLock.push(c.itemId);
+        }
+        for (const it of order.items) {
+          const ssId = it.product.storedStock?.id;
+          if (it.storedQuantity > 0 && ssId) storedToLock.push(ssId);
+        }
 
-              await tx.storedStockMovement.create({
-                data: {
-                  storedStockId: c.storedStockId,
-                  type: 'in',
-                  amount: round2(c.quantity),
-                  previousQuantity: round2(ss.quantity),
-                  newQuantity: restoredQty,
-                  reason: `Anulación de orden (${order.date})`
-                }
-              });
-            }
-          } else if (c.itemId) {
-            const item = await tx.item.findUnique({ where: { id: c.itemId } });
-            if (item) {
-              const restoredQty = round2(item.quantity + c.quantity);
-              await tx.item.update({
-                where: { id: c.itemId },
-                data: { quantity: restoredQty }
-              });
+        const [lockedItems, lockedStored] = await Promise.all([
+          lockStockRows(tx, 'items', itemsToLock),
+          lockStockRows(tx, 'stored_stock', storedToLock)
+        ]);
 
-              await tx.stockMovement.create({
-                data: {
-                  itemId: c.itemId,
-                  type: 'in',
-                  amount: round2(c.quantity),
-                  previousQuantity: round2(item.quantity),
-                  newQuantity: restoredQty,
-                  reason: `Anulación de orden (${order.date})`
-                }
-              });
+        // Verificar antes de revertir que el stock producido no haya sido ya despachado/retirado
+        for (const it of order.items) {
+          const ssId = it.product.storedStock?.id;
+          if (it.storedQuantity > 0 && ssId && lockedStored.has(ssId)) {
+            const available = lockedStored.get(ssId)!;
+            if (available + 0.0001 < it.storedQuantity) {
+              throw new AppError(
+                `No se puede anular la tanda porque parte del stock producido de '${it.product.name}' ya fue despachado o retirado (disponible: ${round2(available)}, requerido para revertir: ${round2(it.storedQuantity)}). Anula primero los despachos relacionados.`,
+                400
+              );
             }
+          }
+        }
+
+        const itemUpdates = new Map<string, number>();
+        const storedUpdates = new Map<string, number>();
+        const stockMovementsData: Prisma.StockMovementCreateManyInput[] = [];
+        const storedMovementsData: Prisma.StoredStockMovementCreateManyInput[] = [];
+
+        for (const c of order.consumptions) {
+          if (c.storedStockId && lockedStored.has(c.storedStockId)) {
+            const prevQty = lockedStored.get(c.storedStockId)!;
+            const restoredQty = round2(prevQty + c.quantity);
+            lockedStored.set(c.storedStockId, restoredQty);
+            storedUpdates.set(c.storedStockId, restoredQty);
+
+            storedMovementsData.push({
+              storedStockId: c.storedStockId,
+              type: 'in',
+              amount: round2(c.quantity),
+              previousQuantity: round2(prevQty),
+              newQuantity: restoredQty,
+              reason: `Anulación de orden (${order.date})`
+            });
+          } else if (c.itemId && lockedItems.has(c.itemId)) {
+            const prevQty = lockedItems.get(c.itemId)!;
+            const restoredQty = round2(prevQty + c.quantity);
+            lockedItems.set(c.itemId, restoredQty);
+            itemUpdates.set(c.itemId, restoredQty);
+
+            stockMovementsData.push({
+              itemId: c.itemId,
+              type: 'in',
+              amount: round2(c.quantity),
+              previousQuantity: round2(prevQty),
+              newQuantity: restoredQty,
+              reason: `Anulación de orden (${order.date})`
+            });
           }
         }
 
         for (const it of order.items) {
           const ssId = it.product.storedStock?.id;
-          if (it.storedQuantity > 0 && ssId) {
-            const ss = await tx.storedStock.findUnique({ where: { id: ssId } });
-            if (ss) {
-              const nextQty = round2(Math.max(0, ss.quantity - it.storedQuantity));
-              const deducted = round2(Math.min(ss.quantity, it.storedQuantity));
-              await tx.storedStock.update({
-                where: { id: ss.id },
-                data: { quantity: nextQty }
-              });
+          if (it.storedQuantity > 0 && ssId && lockedStored.has(ssId)) {
+            const prevQty = lockedStored.get(ssId)!;
+            const nextQty = round2(Math.max(0, prevQty - it.storedQuantity));
+            lockedStored.set(ssId, nextQty);
+            storedUpdates.set(ssId, nextQty);
 
-              await tx.storedStockMovement.create({
-                data: {
-                  storedStockId: ss.id,
-                  type: 'out',
-                  amount: deducted,
-                  previousQuantity: round2(ss.quantity),
-                  newQuantity: nextQty,
-                  reason: `Anulación de producción (${order.date}): ${it.product.name}`
-                }
-              });
-            }
+            storedMovementsData.push({
+              storedStockId: ssId,
+              type: 'out',
+              amount: round2(it.storedQuantity),
+              previousQuantity: round2(prevQty),
+              newQuantity: nextQty,
+              reason: `Anulación de producción (${order.date}): ${it.product.name}`
+            });
           }
         }
+
+        const batchOps: Array<Promise<unknown>> = [
+          bulkUpdateStockQuantities(tx, 'items', itemUpdates),
+          bulkUpdateStockQuantities(tx, 'stored_stock', storedUpdates)
+        ];
+        if (stockMovementsData.length > 0) {
+          batchOps.push(tx.stockMovement.createMany({ data: stockMovementsData }));
+        }
+        if (storedMovementsData.length > 0) {
+          batchOps.push(tx.storedStockMovement.createMany({ data: storedMovementsData }));
+        }
+        await Promise.all(batchOps);
 
         if (order.linkedDispatches.length > 0) {
           await tx.dispatchOrder.deleteMany({
@@ -1146,6 +1322,30 @@ export class OrdersService {
     // Fallback en memoria
     const order = productsMemoryStore.memoryOrders.get(orderId);
     if (!order) return false;
+
+    const hasLinkedDispatch = Array.from(productsMemoryStore.memoryDispatches.values()).some(
+      d => d.sourceProductionOrderId === orderId
+    );
+    if (hasLinkedDispatch && options?.canUndoDispatch === false) {
+      throw new AppError(
+        'Esta tanda incluye un despacho inmediato; necesitas el permiso dispatch:undo para anularla.',
+        403
+      );
+    }
+
+    for (const it of order.items) {
+      const prod = productsMemoryStore.memoryProducts.get(it.productId);
+      if (it.storedQuantity > 0 && prod?.storedStockId) {
+        const ss = productsMemoryStore.memoryStoredStock.get(prod.storedStockId);
+        const available = ss ? ss.quantity : 0;
+        if (available + 0.0001 < it.storedQuantity) {
+          throw new AppError(
+            `No se puede anular la tanda porque parte del stock producido de '${it.productName}' ya fue despachado o retirado.`,
+            400
+          );
+        }
+      }
+    }
 
     for (const c of order.consumptions) {
       if (productsMemoryStore.memoryStoredStock.has(c.itemId)) {

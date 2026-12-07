@@ -139,48 +139,105 @@ export class RecipesService {
     const items = await inventoryService.getAll();
     const itemMap = new Map(items.map(i => [i.id, i]));
 
-    return Array.from(productsMemoryStore.memoryProducts.values()).map(p => {
-      const ss = p.storedStockId ? productsMemoryStore.memoryStoredStock.get(p.storedStockId) : undefined;
-      return {
-        id: p.id,
-        name: p.name,
-        type: p.type,
-        sellableDirectly: p.type === 'dispatch' ? false : p.sellableDirectly,
-        storedStockId: p.storedStockId,
-        storedStock: ss ? round2(ss.quantity) : undefined,
-        yieldQuantity: p.yieldQuantity,
-        yieldUnit: p.yieldUnit,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        ingredients: p.ingredients.map((ing, idx) => {
-          if (ing.storedStockId) {
-            const stored = productsMemoryStore.memoryStoredStock.get(ing.storedStockId);
-            return {
-              id: `ing-${p.id}-${idx}`,
-              source: 'stored_stock' as IngredientSource,
-              storedStockId: ing.storedStockId,
-              itemName: stored?.productName || '(Elaborado no encontrado)',
-              itemUnit: stored?.unit || '',
-              itemCategory: 'Elaborado',
-              quantity: ing.quantity
-            };
-          }
-          const it = ing.itemId ? itemMap.get(ing.itemId) : undefined;
+    return Array.from(productsMemoryStore.memoryProducts.values()).map(p =>
+      this.mapMemoryProduct(p, itemMap)
+    );
+  }
+
+  private mapMemoryProduct(p: MemoryProduct, itemMap: Map<string, any>): ProductDetail {
+    const ss = p.storedStockId ? productsMemoryStore.memoryStoredStock.get(p.storedStockId) : undefined;
+    return {
+      id: p.id,
+      name: p.name,
+      type: p.type,
+      sellableDirectly: p.type === 'dispatch' ? false : p.sellableDirectly,
+      storedStockId: p.storedStockId,
+      storedStock: ss ? round2(ss.quantity) : undefined,
+      yieldQuantity: p.yieldQuantity,
+      yieldUnit: p.yieldUnit,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      ingredients: p.ingredients.map((ing, idx) => {
+        if (ing.storedStockId) {
+          const stored = productsMemoryStore.memoryStoredStock.get(ing.storedStockId);
           return {
             id: `ing-${p.id}-${idx}`,
-            source: 'item' as IngredientSource,
-            itemId: ing.itemId,
-            itemName: it?.name || '(Insumo no encontrado)',
-            itemUnit: it?.unit || '',
-            itemCategory: it?.category,
+            source: 'stored_stock' as IngredientSource,
+            storedStockId: ing.storedStockId,
+            itemName: stored?.productName || '(Elaborado no encontrado)',
+            itemUnit: stored?.unit || '',
+            itemCategory: 'Elaborado',
             quantity: ing.quantity
           };
-        })
-      };
-    });
+        }
+        const it = ing.itemId ? itemMap.get(ing.itemId) : undefined;
+        return {
+          id: `ing-${p.id}-${idx}`,
+          source: 'item' as IngredientSource,
+          itemId: ing.itemId,
+          itemName: it?.name || '(Insumo no encontrado)',
+          itemUnit: it?.unit || '',
+          itemCategory: it?.category,
+          quantity: ing.quantity
+        };
+      })
+    };
+  }
+
+  public async getProductsByIds(ids: string[]): Promise<ProductDetail[]> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return [];
+
+    const prisma = getPrisma();
+    if (prisma) {
+      const prods = await prisma.product.findMany({
+        where: { id: { in: uniqueIds } },
+        include: {
+          storedStock: true,
+          ingredients: {
+            include: {
+              item: true,
+              storedStock: {
+                include: { product: { select: { name: true } } }
+              }
+            }
+          }
+        }
+      });
+
+      return prods.map(p => this.mapPrismaProduct(p));
+    }
+
+    const items = await inventoryService.getAll();
+    const itemMap = new Map(items.map(i => [i.id, i]));
+    const result: ProductDetail[] = [];
+    for (const id of uniqueIds) {
+      const p = productsMemoryStore.memoryProducts.get(id);
+      if (p) result.push(this.mapMemoryProduct(p, itemMap));
+    }
+    return result;
   }
 
   public async getProductById(id: string): Promise<ProductDetail | undefined> {
+    const prisma = getPrisma();
+    if (prisma) {
+      const prod = await prisma.product.findUnique({
+        where: { id },
+        include: {
+          storedStock: true,
+          ingredients: {
+            include: {
+              item: true,
+              storedStock: {
+                include: { product: { select: { name: true } } }
+              }
+            }
+          }
+        }
+      });
+      return prod ? this.mapPrismaProduct(prod) : undefined;
+    }
+
     const all = await this.getAllProducts();
     return all.find(p => p.id === id);
   }

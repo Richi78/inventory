@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import {
@@ -210,19 +211,19 @@ class AuthService {
         }
       });
 
-      // Sincronizar caché de permisos acumulados en cada usuario afectado por este rol
+      // Sincronizar caché de permisos acumulados en cada usuario afectado por este rol en un solo UPDATE masivo
       if (dto.permissions !== undefined && updated.users.length > 0) {
-        for (const u of updated.users) {
+        const values = updated.users.map(u => {
           const isUserAdmin = u.role === 'admin' || u.roles.some(r => r.name === 'Administrador');
           const accumulatedPermissions = isUserAdmin
             ? [...ALL_ADMIN_PERMISSIONS]
             : Array.from(new Set(u.roles.flatMap(r => r.permissions || [])));
+          return Prisma.sql`(${u.id}::text, ${accumulatedPermissions}::text[])`;
+        });
 
-          await prisma.user.update({
-            where: { id: u.id },
-            data: { permissions: accumulatedPermissions }
-          });
-        }
+        await prisma.$executeRaw(
+          Prisma.sql`UPDATE users AS u SET permissions = v.permissions, updated_at = NOW() FROM (VALUES ${Prisma.join(values)}) AS v(id, permissions) WHERE u.id = v.id`
+        );
       }
 
       return {
@@ -681,15 +682,16 @@ class AuthService {
         });
       }
 
-      // Validar si el usuario actual intenta removerse a sí mismo el rol de administrador
-      if (id === currentUserId) {
-        const willBeAdmin =
-          (dto.role ? dto.role === 'admin' : false) ||
-          targetRoleRecords.some(r => r.name === 'Administrador');
+      const hasRoleInput = Boolean((dto.roleIds && dto.roleIds.length > 0) || dto.roleId);
+      const isUserAdmin =
+        (dto.role !== undefined
+          ? dto.role === 'admin'
+          : !hasRoleInput && existingUser.role === 'admin') ||
+        targetRoleRecords.some(r => r.name === 'Administrador');
 
-        if (!willBeAdmin) {
-          throw new Error('No puedes remover el rol de Administrador de tu propia cuenta conectada.');
-        }
+      // Validar si el usuario actual intenta removerse a sí mismo el rol de administrador
+      if (id === currentUserId && !isUserAdmin) {
+        throw new Error('No puedes remover el rol de Administrador de tu propia cuenta conectada.');
       }
 
       const dataToUpdate: any = {};
@@ -725,10 +727,6 @@ class AuthService {
           set: targetRoleRecords.map(r => ({ id: r.id }))
         };
       }
-
-      const isUserAdmin =
-        (dto.role ? dto.role === 'admin' : false) ||
-        targetRoleRecords.some(r => r.name === 'Administrador');
 
       dataToUpdate.role = isUserAdmin ? 'admin' : 'user';
 

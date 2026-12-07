@@ -70,6 +70,7 @@ model StockMovement {
   reason           String?
   createdAt        DateTime @default(now()) @map("created_at")
 
+  @@index([itemId])
   @@map("stock_movements")
 }
 
@@ -117,6 +118,7 @@ model StoredStockMovement {
   reason           String?
   createdAt        DateTime    @default(now()) @map("created_at")
 
+  @@index([storedStockId])
   @@map("stored_stock_movements")
 }
 
@@ -131,6 +133,9 @@ model ProductIngredient {
   quantity      Float        // Cantidad del insumo o base por 1 receta
   createdAt     DateTime     @default(now()) @map("created_at")
 
+  @@index([productId])
+  @@index([itemId])
+  @@index([storedStockId])
   @@map("product_ingredients")
 }
 
@@ -159,10 +164,14 @@ model ProductionOrderItem {
   productId          String          @map("product_id")
   product            Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
   recipesCount       Float           @default(1) @map("recipes_count")
+  yieldQuantity      Float?          @map("yield_quantity")
+  yieldUnit          String?         @map("yield_unit")
   usableYield        Float?          @map("usable_yield")
   storedQuantity     Float           @default(0) @map("stored_quantity")
   dispatchedQuantity Float           @default(0) @map("dispatched_quantity")
 
+  @@index([orderId])
+  @@index([productId])
   @@map("production_order_items")
 }
 
@@ -177,6 +186,9 @@ model ProductionOrderConsumption {
   quantity      Float           // Cantidad descontada del stock
   createdAt     DateTime        @default(now()) @map("created_at")
 
+  @@index([orderId])
+  @@index([itemId])
+  @@index([storedStockId])
   @@map("production_order_consumptions")
 }
 
@@ -195,6 +207,7 @@ model DispatchOrder {
   consumptions            DispatchOrderConsumption[]
 
   @@index([date])
+  @@index([sourceProductionOrderId])
   @@map("dispatch_orders")
 }
 
@@ -207,6 +220,8 @@ model DispatchOrderItem {
   quantity   Float
   unit       String
 
+  @@index([dispatchId])
+  @@index([productId])
   @@map("dispatch_order_items")
 }
 
@@ -222,5 +237,8 @@ model DispatchOrderConsumption {
   quantity      Float
   createdAt     DateTime      @default(now()) @map("created_at")
 
+  @@index([dispatchId])
+  @@index([itemId])
+  @@index([storedStockId])
   @@map("dispatch_order_consumptions")
 }

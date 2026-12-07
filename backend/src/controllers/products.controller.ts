@@ -205,7 +205,10 @@ export class ProductsController {
   public async undoOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = getParamId(req);
-      const undone = await productsService.undoOrder(id);
+      const canUndoDispatch =
+        req.user?.role === 'admin' ||
+        Boolean(req.user?.permissions?.includes('dispatch:undo'));
+      const undone = await productsService.undoOrder(id, { canUndoDispatch });
 
       if (!undone) {
         res.status(404).json({ success: false, error: `Orden '${id}' no encontrada` });
